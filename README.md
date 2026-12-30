@@ -22,11 +22,12 @@ and `.qua` formats.
   osu-style judgment bar drawn vertically — center line is 0 ms, up = early,
   down = late, bands colored per judgment window. Each hit paints a fading tick
   at its signed offset; a white dash marks the recent average error.
-- **Live QR / pp counter** in the gameplay HUD: at any moment, Quaver rating and
-  osu!mania pp are recomputed over the map prefix played so far — the QSS
-  difficulty of the notes from the start up to now, combined with your current
-  accuracy (throttled to ~4 Hz). The value at the last note equals the result
-  screen.
+- **Exact osu!mania and Quaver ratings**: star rating, pp, Quaver difficulty and Quaver
+  rating are ports of the games' current official code, checked against its output. Your
+  key presses are also judged by each game's own rules (osu!mania hit windows from the
+  map's OD, Quaver Standard windows), so the numbers match what the same play is worth there.
+- **Live QR / pp counter** in the gameplay HUD, computed the way each game does it: pp uses
+  the star rating of the map up to now, Quaver rating uses the whole map's difficulty.
 - **Long notes** with press/hold/release judging.
 - **Smooth, constant-velocity scroll clock** (frame-delta driven, audio used only as a
   drift anchor — no judder from the quantized audio position).
@@ -181,6 +182,8 @@ Recalibrate when you change headphones or speakers.
 ```
 include/play.h, src/play.cpp     core: PlaySession, SongClock, Judgment
 include/map.h,  src/map.cpp       .osu parsing: loadBeatmap / loadBeatmapInfo / probeBeatmap
+include/pp.h, src/pp.cpp          star rating, pp and Quaver difficulty (official algorithms)
+include/rating_tracker.h, src/rating_tracker.cpp  judges input by osu!mania / Quaver rules
 include/library.h, src/library.cpp  song-list sort keys, group buckets, metric loading
 include/metric_cache.h, src/metric_cache.cpp  menu state + sort/difficulty metrics disk cache
 include/map_import.h, src/map_import.cpp  background .osz/.qp unpacker (MapImporter, miniz)

@@ -15,6 +15,7 @@
 // 檔案格式（tab 分隔，path 壓最後可含 tab 以外的任意字元）：
 //   sort \t key \t asc
 //   sel \t path
+//   diffver \t 難度演算法版本（與 kDifficultyVersion 不同時，舊難度全部作廢重算）
 //   m \t mtime \t size \t flags \t mode \t keyCount \t lengthMs \t noteCount \t
 //     previewTimeMs \t quaverDiff \t osuStar \t title \t artist \t version \t
 //     audio \t background \t path

@@ -32,6 +32,7 @@
 #include "strutil.h"
 #include "tui.h"
 #include "pp.h"
+#include "rating_tracker.h"
 
 namespace fs = std::filesystem;
 using tui::KeyEvent;
@@ -267,7 +268,8 @@ struct ResultScreenData {
     double accuracy = 0.0;
     int score = 0;
     int maxCombo = 0;
-    RatingEstimate rating{};           // 由呼叫端以 estimateRatings* 算好
+    RatingEstimate rating{};
+    bool hasRating = true;             // 舊紀錄沒有原遊戲判定次數，rating / pp 顯示為 -
     std::array<int, 5> counts{};       // Perfect/Great/Good/Bad/Miss
     std::array<int, PlaySession::kHistBins> hist{};
     int errSamples = 0;
@@ -312,9 +314,11 @@ void drawResultScreen(PixelCanvas& canvas, int cols, int rows, const ResultScree
     stat("SCORE", "%d", d.score, kWhite);
     stat("MAX COMBO", "%d", d.maxCombo, kGold);
     stat("QUAVER DIFF", "%.2f", d.rating.quaverDiff, kWhite);
-    stat("QUAVER RATING", "%.2f", d.rating.quaverRating, kPurple);
+    if (d.hasRating) stat("QUAVER RATING", "%.2f", d.rating.quaverRating, kPurple);
+    else stat("QUAVER RATING", "%s", "-", kGray);
     stat("OSU STAR", "%.2f\xE2\x98\x85", d.rating.osuStar, kWhite);
-    stat("OSU PP", "%.2f", d.rating.osuPP, kGold);
+    if (d.hasRating) stat("OSU PP", "%.2f", d.rating.osuPP, kGold);
+    else stat("OSU PP", "%s", "-", kGray);
 
     // 右欄：各判定等級次數（依判定著色）
     const Judgment tiers[] = {Judgment::Perfect, Judgment::Great, Judgment::Good,
@@ -1248,8 +1252,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 mi.info = loadBeatmapInfo(p);
                 const Beatmap bm = loadBeatmap(p);
                 mi.notes = bm.notes;  // 留給 F1 預覽用
-                mi.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount, 1.0f);
-                mi.osuStar = osuEstimateStarRating(mi.quaverDiff);
+                mi.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount);
+                mi.osuStar = osuStarRating(bm.notes, bm.keyCount);
                 return mi;
             });
         }
@@ -1649,9 +1653,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     bool recorded = false;  // 是否已提交本局成績
 
     PlaySession session(map.notes);
-    // HUD 即時 pp / Quaver rating 計數器與結算共用的難度（rate 恆 1.0，與結算一致）；
-    // QSS 較重，每局只算一次
-    const double quaverDiff = quaverDifficulty(map.notes, map.keyCount, 1.0f);
+    RatingTracker rating{map, rate};  // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
     const int keyCount = std::clamp(map.keyCount, 4, 7);
     const int* laneKeys = settings.laneKeys(keyCount).data();
     // 設定以實際毫秒計，換算到歌曲時間要乘上播放速度
@@ -1698,17 +1700,6 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
 
     FpsMeter fps;
 
-    // HUD 即時 pp / Quaver rating 計數器：QSS 成本毫秒級，丟背景執行緒算（主迴圈只收結果），
-    // 否則每 250ms 必掉一個大幀。快照 = 判定計數 + 時間點；音符表直接讀 map.notes
-    // （playSong 全程存活；Loader 宣告在共用狀態之後，解構時先 join 才銷毀它們）。
-    constexpr auto kLiveInterval = std::chrono::milliseconds(250);
-    std::atomic<bool> liveBusy{false};  // 有工作在算就不再投，避免堆積
-    std::mutex liveMtx;                 // 保護 liveEst：背景寫入、渲染讀取
-    RatingEstimate liveEst;
-    RatingEstimate liveShown;           // 主執行緒的副本，供繪製
-    Loader liveLoader{true};
-    auto liveCalcAt = Clock::time_point{};  // epoch → 第一幀立即重算
-
     // 譜面背景圖（kitty graphics）：開場傳輸一次，每幀放置到軌道兩側
     std::string bgXmit;
     int bgImgW = 0, bgImgH = 0;
@@ -1725,31 +1716,42 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         if (kittyGfx) term.write(kKittyDeleteAll);
     };
 
-    // auto-play 的打擊聲：提前送出，使發聲時刻正好落在音符上（頭與長押尾各一聲）
+    // auto-play：依時間排序的按鍵事件（同時刻先放後按），以及提前送出的打擊聲
+    // （使發聲時刻正好落在音符上，頭與長押尾各一聲）
+    struct AutoEvent {
+        int timeMs;
+        int lane;
+        bool press;
+    };
+    std::vector<AutoEvent> autoEvents;
     std::vector<double> autoHits;
-    std::size_t nextAutoHit = 0;
+    std::size_t nextAutoEvent = 0, nextAutoHit = 0;
     if (autoPlay) {
         for (const ManiaNote& n : map.notes) {
+            autoEvents.push_back({n.startTime, n.column, true});
             autoHits.push_back(n.startTime);
-            if (n.endTime > 0) autoHits.push_back(n.endTime);
+            if (n.endTime > 0) {
+                autoEvents.push_back({n.endTime, n.column, false});
+                autoHits.push_back(n.endTime);
+            }
         }
+        std::stable_sort(autoEvents.begin(), autoEvents.end(),
+                         [](const AutoEvent& a, const AutoEvent& b) {
+                             return a.timeMs != b.timeMs ? a.timeMs < b.timeMs
+                                                         : a.press < b.press;
+                         });
         std::sort(autoHits.begin(), autoHits.end());
     }
 
     auto restartAttempt = [&] {
-        nextAutoHit = 0;
+        nextAutoEvent = nextAutoHit = 0;
         if (musicStarted) {
             ResumeMusicStream(music.get());  // 若暫停中，先恢復才能正確倒回 0
             StopMusicStream(music.get());
         }
         session = PlaySession(map.notes);
         errMarks.clear();                  // 清空命中誤差條刻度
-        {
-            std::lock_guard lk(liveMtx);   // 清掉上一局的即時估值
-            liveEst = RatingEstimate{};
-            liveShown = RatingEstimate{};
-        }
-        liveCalcAt = Clock::time_point{};  // 讓 HUD 即時計數器下一幀立即重算
+        rating.reset();
         clock = SongClock{kLeadInMs};
         clock.setRate(rate);
         musicStarted = false;
@@ -1875,8 +1877,13 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                 if (autoPlay) continue;  // auto-play：不讀軌道輸入
                 const int lane = laneOf(e.code, laneKeys, keyCount);
                 if (lane < 0) continue;
-                if (press) session.press(lane, eventMs);
-                else if (e.type == KeyEvent::Release) session.release(lane, eventMs);
+                if (press) {
+                    session.press(lane, eventMs);
+                    rating.press(lane, eventMs);
+                } else if (e.type == KeyEvent::Release) {
+                    session.release(lane, eventMs);
+                    rating.release(lane, eventMs);
+                }
             } else if (press && (e.code == 13 || e.code == 32 || e.code == 27)) {
                 cleanupImgs();
                 return;  // 結算畫面 → 回選單
@@ -1886,24 +1893,20 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         // ---- 更新 ----
         if (playing && !paused) {
             if (musicStarted) UpdateMusicStream(music.get());
-            if (autoPlay) {  // 自動按下到期音符
-                const auto& notes = session.notes();
-                for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
-                    const ManiaNote& n = notes[i];
-                    if (n.startTime > songTimeMs) break;
-                    if (session.stateOf(i) == NoteState::Idle) session.press(n.column, n.startTime);
+            for (; nextAutoEvent < autoEvents.size() &&
+                   autoEvents[nextAutoEvent].timeMs <= songTimeMs;
+                 ++nextAutoEvent) {
+                const AutoEvent& a = autoEvents[nextAutoEvent];
+                if (a.press) {
+                    session.press(a.lane, a.timeMs);
+                    rating.press(a.lane, a.timeMs);
+                } else {
+                    session.release(a.lane, a.timeMs);
+                    rating.release(a.lane, a.timeMs);
                 }
             }
             session.advance(songTimeMs);
-            if (autoPlay) {  // 自動放開到期長押
-                const auto& notes = session.notes();
-                for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
-                    const ManiaNote& n = notes[i];
-                    if (n.startTime > songTimeMs) break;
-                    if (session.stateOf(i) != NoteState::Holding) continue;
-                    if (songTimeMs >= n.endTime) session.release(n.column, n.endTime);
-                }
-            }
+            rating.advance(songTimeMs);
             bool anyHit = false;
             for (const auto& ev : session.drainEvents()) {
                 flashAt[ev.lane] = frameStart;  // 命中閃光
@@ -1921,29 +1924,6 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     if (autoHits[nextAutoHit] >= now) anyHit = true;  // 跳過前奏時不補發
             }
             if (anyHit) PlaySound(hitSound);
-            // HUD 即時 pp / Quaver rating：節流投遞背景工作，其餘幀沿用上次結果
-            if (frameStart - liveCalcAt >= kLiveInterval) {
-                liveCalcAt = frameStart;
-                if (!liveBusy.exchange(true)) {  // 還在算就跳過這輪
-                    const std::array<int, 5> counts{
-                        session.count(Judgment::Perfect), session.count(Judgment::Great),
-                        session.count(Judgment::Good), session.count(Judgment::Bad),
-                        session.count(Judgment::Miss)};
-                    liveLoader.post([&, counts, now = songTimeMs] {
-                        std::vector<ManiaNote> prefix;
-                        prefix.reserve(map.notes.size());
-                        for (const ManiaNote& n : map.notes)
-                            if (n.startTime <= now) prefix.push_back(n);
-                        const RatingEstimate r = estimateRatingsFromCounts(
-                            quaverDifficulty(prefix, keyCount, 1.0f), counts);
-                        {
-                            std::lock_guard lk(liveMtx);
-                            liveEst = r;
-                        }
-                        liveBusy = false;
-                    });
-                }
-            }
             if (session.finished(songTimeMs)) {
                 playing = false;
                 if (!recorded && !rateModded(rate) && !autoPlay) {  // auto/rate mod 局不計入 best
@@ -1958,6 +1938,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     rec.errSamples = session.errSamples();
                     rec.audioOffsetMs = settings.audioOffsetMs;
                     rec.hist = session.histogram();
+                    rec.osuCounts = rating.osuCounts();
+                    rec.quaverCounts = rating.quaverCounts();
                     scores.submit(scoreKey, rec);
                     recorded = true;
                 }
@@ -2076,9 +2058,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             canvas.putText(1, 1, buf, session.combo() > 0 ? kGold : kGray);
             std::snprintf(buf, sizeof(buf), "ACC %.2f%%", session.accuracy());
             canvas.putText(1, 2, buf, kWhite);
-            // 即時 Quaver rating / pp（背景執行緒節流重算，結果快取於 update 區塊）
-            // try_lock：背景執行緒優先級低，不能讓主迴圈等它放鎖
-            if (std::unique_lock lk(liveMtx, std::try_to_lock); lk) liveShown = liveEst;
+            const RatingEstimate liveShown = rating.live(songTimeMs);
             std::snprintf(buf, sizeof(buf), "QR %.2f", liveShown.quaverRating);
             canvas.putText(1, 3, buf, kPurple);
             std::snprintf(buf, sizeof(buf), "PP %.2f", liveShown.osuPP);
@@ -2130,8 +2110,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             rd.accuracy = session.accuracy();
             rd.score = session.score();
             rd.maxCombo = session.maxCombo();
-            // Quaver 難度在開局時已算好（與 HUD 即時計數器同源）；此處只重估最終成績
-            rd.rating = estimateRatings(quaverDiff, session);
+            rd.rating = rating.final();
             rd.counts = {session.count(Judgment::Perfect), session.count(Judgment::Great),
                          session.count(Judgment::Good), session.count(Judgment::Bad),
                          session.count(Judgment::Miss)};
@@ -2164,11 +2143,9 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
 }
 
 // 選單歷史回放：以存檔的最佳成績重建結算畫面；難度由譜面即時重算（與遊玩後結算同源），
-// QR/pp 從存檔的判定計數推估。enter/esc/q 返回選單。
+// QR/pp 由存檔的原遊戲判定次數計算。enter/esc/q 返回選單。
 void viewBestResult(Terminal& term, const Entry& entry, const ScoreRecord& rec) {
     const Beatmap map = loadBeatmap(entry.path);
-    const double quaverDiff =
-        map.notes.empty() ? 0.0 : quaverDifficulty(map.notes, map.keyCount, 1.0f);
 
     ResultScreenData rd;
     rd.title = map.title.empty() ? entry.label : map.title;
@@ -2176,15 +2153,16 @@ void viewBestResult(Terminal& term, const Entry& entry, const ScoreRecord& rec) 
     rd.accuracy = rec.accuracy;
     rd.score = rec.score;
     rd.maxCombo = rec.maxCombo;
-    rd.rating = estimateRatingsFromCounts(quaverDiff, rec.counts);
+    rd.rating = makeRating(quaverDifficulty(map.notes, map.keyCount),
+                           osuStarRating(map.notes, map.keyCount), rec.quaverCounts,
+                           rec.osuCounts);
+    rd.hasRating = rec.hasRating();
     rd.counts = rec.counts;
     rd.hist = rec.hist;
     rd.errSamples = rec.errSamples;
     rd.meanErrMs = rec.meanErrMs;
     rd.suggestedOffsetMs = rec.audioOffsetMs - (int)std::lround(rec.meanErrMs);
-    int total = 0;
-    for (int c : rec.counts) total += c;
-    if (total == 0) {  // v1 舊存檔無判定明細：提示重打以取得完整統計
+    if (!rec.hasRating()) {  // 舊存檔缺判定明細：提示重打以取得完整統計
         rd.footer = "old record - replay for full stats";
         rd.footerColor = kGray;
     }

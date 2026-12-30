@@ -1,29 +1,29 @@
-// osu!mania pp / Quaver rating 估算的數學核心。
-// Quaver 難度部分為 Quaver.API QSS DifficultyProcessorKeys v0.0.5 的 C++ 移植
-// （https://github.com/Quaver/Quaver.API），含上游已知行為：
-//   1. 奇數鍵數（7K）會把整個解算流程跑兩次，且第二次疊加在累積資料上；
-//   2. jack manipulation 寫入的是 RollManipulationStrainMultiplier 欄位；
-//   3. chord 合併時不移除重複 finger、也不更新 EndTime。
-// 這些看似 bug 的行為即線上 rating 的實際行為，故原樣保留。
+// 難度與 pp / rating 的數學核心，移植自：
+//   https://github.com/Quaver/Quaver.API（MPL-2.0）
+//   https://github.com/ppy/osu（MIT）
+// 目標是與官方輸出一致，因此上游看似 bug 的行為也原樣保留。
+// 本檔須以 -ffp-contract=off 編譯：C# 不會把乘加合併成 FMA。
+
+#include "pp.h"
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numeric>
-#include <vector>
-
-#include "pp.h"
-#include "play.h"
 
 namespace {
 
-// ---- QSS v0.0.5 常數（StrainConstantsKeys 預設值）----
+// ---- Quaver（StrainConstantsKeys 預設值）----
 constexpr float kLnEndThresholdMs = 42.0f;
 constexpr float kChordClumpToleranceMs = 8.0f;
 
-constexpr float kSJackLower = 40, kSJackUpper = 320, kSJackMax = 68, kSJackExp = 1.17f;
-constexpr float kTJackLower = 40, kTJackUpper = 330, kTJackMax = 70, kTJackExp = 1.14f;
-constexpr float kRollLower = 30, kRollUpper = 230, kRollMax = 55, kRollExp = 1.13f;
-constexpr float kBracketLower = 30, kBracketUpper = 230, kBracketMax = 56, kBracketExp = 1.13f;
+struct Curve {
+    float lower, upper, max, exp;
+};
+constexpr Curve kSJack{40, 320, 68, 1.17f};
+constexpr Curve kTJack{40, 330, 70, 1.14f};
+constexpr Curve kRoll{30, 230, 55, 1.13f};
+constexpr Curve kBracket{30, 230, 56, 1.13f};
 
 constexpr float kLnBaseMult = 0.6f, kLnLayerTolerance = 60.0f, kLnLayerThreshold = 93.7f;
 constexpr float kLnReleaseAfter = 1.0f, kLnReleaseBefore = 1.3f, kLnTap = 1.05f;
@@ -35,490 +35,554 @@ constexpr float kRollRatioTolerance = 2.0f, kRollRatioMult = 0.25f;
 constexpr float kRollLengthMult = 0.6f, kRollMaxLength = 14.0f;
 
 enum class QHand { Left, Right };
-
-// 手指位元（Quaver FingerState：Index=1 .. Thumb=16）
-constexpr int kIndex = 1, kMiddle = 2, kRing = 4, kPinkie = 8, kThumb = 16;
-
 enum class QAction { None, SimpleJack, TechnicalJack, Roll, Bracket };
 
+constexpr int kThumb = 16;  // Index=1 Middle=2 Ring=4 Pinkie=8
+
 struct QHit {
-    float start = 0, end = 0;  // /rate 後的時間；tap 的 end = 0（同 Quaver HitObjectInfo）
-    int lane = 1;              // 1-based
     int finger = 0;
     float lnMult = 1.0f;
-    float strain = 0.0f;
 };
 
 struct QData {
-    std::vector<QHit> hits;
-    int next = -1;  // list 中同手下一個 data point 的 index；-1 = 無
+    std::array<QHit, 5> hits{};  // 同手和弦；手指不重複，至多 5 個
+    int hitCount = 0;
+    int next = -1;  // 同手下一個資料點（pool 索引）
     float startTime = 0, endTime = 0;
     float coeff = 1.0f;
-    float rollManipMult = 1.0f;  // 上游 jack manipulation 也寫這裡（pattern/jackMult 恆為 1）
-    float totalStrain = 0.0f;    // 重要：多次 CalculateStrainValue 會累加（上游行為）
+    float manipMult = 1.0f;  // roll 與 jack manipulation 共用（上游把 jack 也寫進 roll 欄位）
+    float totalStrain = 0.0f;
     QHand hand = QHand::Right;
     QAction action = QAction::None;
     float actionDurMs = 0.0f;
     int fingerState = 0;
-    bool handChord() const { return hits.size() > 1; }
 };
 
-// lane 為 1-based（Quaver 慣例）
-int laneToFinger(int lane, int keyCount) {
+int laneToFinger(int column, int keyCount) {
+    const int lane = column + 1;
     const int half = keyCount / 2;
-    if (keyCount <= 9) {
-        if (keyCount % 2 == 0) {
-            if (lane <= half) return 1 << (half - lane);
-            return 1 << (lane - (half + 1));
-        }
-        if (lane <= half) return 1 << (half - lane);
-        if (lane == half + 1) return kThumb;
-        return 1 << (lane - (half + 2));
-    }
-    return kThumb;
+    if (lane <= half) return 1 << (half - lane);
+    if (keyCount % 2 == 0) return 1 << (lane - (half + 1));
+    if (lane == half + 1) return kThumb;
+    return 1 << (lane - (half + 2));
 }
 
-int laneToHand(int lane, int keyCount) {  // 0=Left 1=Right 2=Ambiguous
+QHand laneToHand(int column, int keyCount, QHand assumeHand) {
     const int half = keyCount / 2;
-    if (keyCount % 2 == 0) return (lane <= half) ? 0 : 1;
-    if (lane <= half) return 0;
-    if (lane == half + 1) return 2;
-    return 1;
+    if (column < half) return QHand::Left;
+    if (keyCount % 2 == 1 && column == half) return assumeHand;
+    return QHand::Right;
 }
 
 class Qss {
 public:
-    Qss(const std::vector<ManiaNote>& notes, int keyCount) : notes_(notes), keyCount_(keyCount) {
-        mapLength_ = 0;
-        for (const ManiaNote& n : notes_) {
-            mapLength_ =
-                std::max(mapLength_, std::max(n.startTime, n.endTime > 0 ? n.endTime : 0));
-        }
+    Qss(const std::vector<ManiaNote>& notes, int keyCount, float rate)
+        : notes_(notes), keyCount_(keyCount), rate_(rate) {
+        for (const ManiaNote& n : notes_)
+            mapLength_ = std::max(mapLength_, std::max(n.startTime, n.endTime));
+        pool_.reserve(notes_.size() * (keyCount % 2 == 0 ? 1 : 2));
+        avgDensity_ = 1000.0f * static_cast<float>(notes_.size()) /
+                      (static_cast<float>(mapLength_) * (-0.5f * rate_ + 1.5f));
     }
 
-    float compute(float rate, QHand assumeHand) {
-        computeNoteDensity(rate);
-        // If this is the first pass, build the base data structures.
-        if (data_.empty()) {
-            computeBaseStrainStates(rate, assumeHand);
-        } else {
-            // Subsequent passes: reassign ambiguous hand values and reset per‑pass fields.
-            for (auto &d : data_) {
-                // Re‑assign hand for ambiguous lanes (previously marked as Ambiguous).
-                if (d.hand == QHand::Left || d.hand == QHand::Right) {
-                    // keep existing assignment
-                } else {
-                    // ambiguous – set according to current assumeHand
-                    d.hand = assumeHand;
-                }
-                // Reset transient calculation fields.
-                d.next = -1;
-                d.actionDurMs = 0.0f;
-                d.coeff = 1.0f;
-                d.action = QAction::None;
-                d.rollManipMult = 1.0f;
-                // d.totalStrain is retained to accumulate across passes as intended by spec
-                // fingerState will be recomputed in computeForChords.
-            }
-        }
-        computeForChords();
-        computeForFingerActions();
-        computeForRollManipulation();
-        computeForJackManipulation();
-        computeForLnMultiplier();
-        return calculateOverallDifficulty();
+    // 奇數鍵數會呼叫兩次。上游不清空清單：第二次把整份音符再接在後面，
+    // 並沿用前一次的合併結果、倍率與累積 strain。
+    float compute(QHand assumeHand) {
+        addNotes(assumeHand);
+        mergeChords();
+        computeFingerActions();
+        computeRollManipulation();
+        computeJackManipulation();
+        computeLnMultiplier();
+        return overallDifficulty();
     }
 
 private:
-    void computeNoteDensity(float rate) {
-        // AverageNoteDensity = 1000 * contributing / (length * (-0.5*rate + 1.5))
-        if (mapLength_ <= 0) {
-            avgDensity_ = 0;
-            return;
-        }
-        avgDensity_ = 1000.0f * static_cast<float>(notes_.size()) /
-                      (static_cast<float>(mapLength_) * (-0.5f * rate + 1.5f));
-    }
-
-    void computeBaseStrainStates(float rate, QHand assumeHand) {
+    void addNotes(QHand assumeHand) {
         for (const ManiaNote& n : notes_) {
-            QHit hit;
-            hit.start = static_cast<float>(n.startTime) / rate;
-            hit.end = static_cast<float>(n.endTime > 0 ? n.endTime : 0) / rate;
-            hit.lane = n.column + 1;
-            hit.finger = laneToFinger(hit.lane, keyCount_);
-
             QData d;
-            d.hits.push_back(hit);
-            d.startTime = hit.start;
-            d.endTime = hit.end;
-            const int h = laneToHand(hit.lane, keyCount_);
-            d.hand = (h == 2) ? assumeHand : static_cast<QHand>(h);
-            data_.push_back(std::move(d));
+            d.hits[0].finger = laneToFinger(n.column, keyCount_);
+            d.hitCount = 1;
+            d.startTime = static_cast<float>(n.startTime) / rate_;
+            d.endTime = static_cast<float>(std::max(n.endTime, 0)) / rate_;
+            d.hand = laneToHand(n.column, keyCount_, assumeHand);
+            list_.push_back(static_cast<int>(pool_.size()));
+            pool_.push_back(d);
         }
     }
 
-    void computeForChords() {
-        // 上游為索引 for-loop，RemoveAt(j) 後 j++ —— 會跳過補位元素；原樣保留
-        for (std::size_t i = 0; i + 1 < data_.size(); ++i) {
-            for (std::size_t j = i + 1; j < data_.size(); ++j) {
-                const float msDiff = data_[j].startTime - data_[i].startTime;
+    void mergeChords() {
+        for (std::size_t i = 0; i + 1 < list_.size(); ++i) {
+            QData& cur = pool_[list_[i]];
+            for (std::size_t j = i + 1; j < list_.size(); ++j) {
+                const QData& other = pool_[list_[j]];
+                const float msDiff = other.startTime - cur.startTime;
                 if (msDiff > kChordClumpToleranceMs) break;
-                if (std::fabs(msDiff) <= kChordClumpToleranceMs &&
-                    data_[i].hand == data_[j].hand) {
-                    for (const QHit& k : data_[j].hits) {
-                        bool sameStateFound = false;
-                        for (const QHit& l : data_[i].hits) {
-                            if (l.finger == k.finger) sameStateFound = true;
-                        }
-                        if (!sameStateFound) data_[i].hits.push_back(k);
-                    }
-                    data_.erase(data_.begin() + static_cast<std::ptrdiff_t>(j));
+                if (std::fabs(msDiff) > kChordClumpToleranceMs || cur.hand != other.hand)
+                    continue;
+                for (int k = 0; k < other.hitCount; ++k) {
+                    const auto end = cur.hits.begin() + cur.hitCount;
+                    const bool stacked = std::any_of(cur.hits.begin(), end, [&](const QHit& h) {
+                        return h.finger == other.hits[k].finger;
+                    });
+                    if (!stacked) cur.hits[cur.hitCount++] = other.hits[k];
                 }
+                // 上游移除後 j 照常遞增，會跳過補位的元素
+                list_.erase(list_.begin() + static_cast<std::ptrdiff_t>(j));
             }
         }
-        for (QData& d : data_) {
-            d.fingerState = 0;  // 上游為 |=（未重置）；此處每位元冪等，結果相同
-            for (const QHit& h : d.hits) d.fingerState |= h.finger;
+        for (const int idx : list_) {
+            QData& d = pool_[idx];
+            for (int k = 0; k < d.hitCount; ++k) d.fingerState |= d.hits[k].finger;
         }
     }
 
-    float getCoefficientValue(float duration, float xMin, float xMax, float strainMax,
-                              float exp) const {
-        constexpr float lowestDifficulty = 1.0f;
-        constexpr float densityMultiplier = 0.266f;
-        constexpr float densityDifficultyMin = 0.4f;
-        const float ratio = std::max(0.0f, 1.0f - (duration - xMin) / (xMax - xMin));
+    float coefficient(float duration, const Curve& c) const {
+        const float ratio = std::max(0.0f, 1.0f - (duration - c.lower) / (c.upper - c.lower));
         if (ratio == 0.0f && avgDensity_ < 4.0f) {
-            if (avgDensity_ < 1.0f) return densityDifficultyMin;
-            return avgDensity_ * densityMultiplier + 0.134f;
+            if (avgDensity_ < 1.0f) return 0.4f;
+            return avgDensity_ * 0.266f + 0.134f;
         }
-        return lowestDifficulty + (strainMax - lowestDifficulty) * std::pow(ratio, exp);
+        return 1.0f + (c.max - 1.0f) * static_cast<float>(std::pow(static_cast<double>(ratio),
+                                                                   static_cast<double>(c.exp)));
     }
 
-    void computeForFingerActions() {
-        for (std::size_t i = 0; i + 1 < data_.size(); ++i) {
-            QData& cur = data_[i];
-            for (std::size_t j = i + 1; j < data_.size(); ++j) {
-                QData& nxt = data_[j];
-                if (cur.hand == nxt.hand && nxt.startTime > cur.startTime) {
-                    const bool actionJackFound =
-                        (cur.fingerState & nxt.fingerState) != 0;
-                    const bool actionChordFound = cur.handChord() || nxt.handChord();
-                    const bool actionSameState = cur.fingerState == nxt.fingerState;
-                    const float actionDuration = nxt.startTime - cur.startTime;
+    void computeFingerActions() {
+        for (std::size_t i = 0; i + 1 < list_.size(); ++i) {
+            QData& cur = pool_[list_[i]];
+            for (std::size_t j = i + 1; j < list_.size(); ++j) {
+                const QData& nxt = pool_[list_[j]];
+                if (cur.hand != nxt.hand || nxt.startTime <= cur.startTime) continue;
 
-                    cur.next = static_cast<int>(j);
-                    cur.actionDurMs = actionDuration;
-
-                    if (!actionChordFound && !actionSameState) {
-                        cur.action = QAction::Roll;
-                        cur.coeff = getCoefficientValue(actionDuration, kRollLower, kRollUpper,
-                                                        kRollMax, kRollExp);
-                    } else if (actionSameState) {
-                        cur.action = QAction::SimpleJack;
-                        cur.coeff = getCoefficientValue(actionDuration, kSJackLower, kSJackUpper,
-                                                        kSJackMax, kSJackExp);
-                    } else if (actionJackFound) {
-                        cur.action = QAction::TechnicalJack;
-                        cur.coeff = getCoefficientValue(actionDuration, kTJackLower, kTJackUpper,
-                                                        kTJackMax, kTJackExp);
-                    } else {
-                        cur.action = QAction::Bracket;
-                        cur.coeff = getCoefficientValue(actionDuration, kBracketLower,
-                                                        kBracketUpper, kBracketMax, kBracketExp);
-                    }
-                    break;
+                const bool chord = cur.hitCount > 1 || nxt.hitCount > 1;
+                const bool sameState = cur.fingerState == nxt.fingerState;
+                cur.next = list_[j];
+                cur.actionDurMs = nxt.startTime - cur.startTime;
+                if (!chord && !sameState) {
+                    cur.action = QAction::Roll;
+                    cur.coeff = coefficient(cur.actionDurMs, kRoll);
+                } else if (sameState) {
+                    cur.action = QAction::SimpleJack;
+                    cur.coeff = coefficient(cur.actionDurMs, kSJack);
+                } else if ((cur.fingerState & nxt.fingerState) != 0) {
+                    cur.action = QAction::TechnicalJack;
+                    cur.coeff = coefficient(cur.actionDurMs, kTJack);
+                } else {
+                    cur.action = QAction::Bracket;
+                    cur.coeff = coefficient(cur.actionDurMs, kBracket);
                 }
+                break;
             }
         }
     }
 
-    void computeForRollManipulation() {
-        float manipulationIndex = 0.0f;
-        for (QData& d : data_) {
-            bool manipulationFound = false;
-            if (d.next >= 0 && data_[d.next].next >= 0) {
-                const QData& middle = data_[d.next];
-                const QData& last = data_[middle.next];
+    void computeRollManipulation() {
+        int index = 0;
+        for (const int idx : list_) {
+            QData& d = pool_[idx];
+            bool found = false;
+            if (d.next >= 0 && pool_[d.next].next >= 0) {
+                const QData& middle = pool_[d.next];
+                const QData& last = pool_[middle.next];
                 if (d.action == QAction::Roll && middle.action == QAction::Roll &&
                     d.fingerState == last.fingerState) {
-                    const float durationRatio =
-                        std::max(d.actionDurMs / middle.actionDurMs,
-                                 middle.actionDurMs / d.actionDurMs);
-                    if (durationRatio >= kRollRatioTolerance) {
-                        const float durationMultiplier =
-                            1.0f / (1.0f + (durationRatio - 1.0f) * kRollRatioMult);
-                        const float manipulationFoundRatio =
-                            1.0f - manipulationIndex / kRollMaxLength * (1.0f - kRollLengthMult);
-                        d.rollManipMult = durationMultiplier * manipulationFoundRatio;
-                        manipulationFound = true;
-                        if (manipulationIndex < kRollMaxLength) manipulationIndex += 1.0f;
+                    const float ratio = std::max(d.actionDurMs / middle.actionDurMs,
+                                                 middle.actionDurMs / d.actionDurMs);
+                    if (ratio >= kRollRatioTolerance) {
+                        const float durationMult = 1.0f / (1.0f + (ratio - 1.0f) * kRollRatioMult);
+                        const float foundRatio = 1.0f - static_cast<float>(index) /
+                                                            kRollMaxLength *
+                                                            (1.0f - kRollLengthMult);
+                        d.manipMult = durationMult * foundRatio;
+                        found = true;
+                        if (static_cast<float>(index) < kRollMaxLength) ++index;
                     }
                 }
             }
-            if (!manipulationFound && manipulationIndex > 0.0f) manipulationIndex -= 1.0f;
+            if (!found && index > 0) --index;
         }
     }
 
-    void computeForJackManipulation() {
-        float longJackSize = 0.0f;
-        for (QData& d : data_) {
-            bool manipulationFound = false;
-            if (d.next >= 0) {
-                const QData& nxt = data_[d.next];
-                if (d.action == QAction::SimpleJack && nxt.action == QAction::SimpleJack) {
-                    const float durationValue =
-                        std::min(1.0f, std::max(0.0f, (kVibroDuration + kVibroTolerance -
-                                                       d.actionDurMs) /
-                                                          kVibroTolerance));
-                    const float durationMultiplier =
-                        1.0f - durationValue * (1.0f - kVibroMult);
-                    const float manipulationFoundRatio =
-                        1.0f - longJackSize / kVibroMaxLength * (1.0f - kVibroLengthMult);
-                    // 上游將 jack manipulation 寫入 roll 欄位（bug-for-bug）
-                    d.rollManipMult = durationMultiplier * manipulationFoundRatio;
-                    manipulationFound = true;
-                    if (longJackSize < kVibroMaxLength) longJackSize += 1.0f;
-                }
-            }
-            if (!manipulationFound) longJackSize = 0.0f;
-        }
-    }
-
-    void computeForLnMultiplier() {
-        for (QData& d : data_) {
-            if (d.endTime > d.startTime) {
+    void computeJackManipulation() {
+        int size = 0;
+        for (const int idx : list_) {
+            QData& d = pool_[idx];
+            bool found = false;
+            if (d.next >= 0 && d.action == QAction::SimpleJack &&
+                pool_[d.next].action == QAction::SimpleJack) {
                 const float durationValue =
-                    1.0f - std::min(1.0f, std::max(0.0f, (kLnLayerThreshold + kLnLayerTolerance -
-                                                          (d.endTime - d.startTime)) /
-                                                             kLnLayerTolerance));
-                const float baseMultiplier = 1.0f + durationValue * kLnBaseMult;
-                for (QHit& k : d.hits) k.lnMult = baseMultiplier;
-
-                if (d.next >= 0) {
-                    const QData& nxt = data_[d.next];
-                    if (nxt.startTime < d.endTime - kLnEndThresholdMs) {
-                        if (nxt.startTime >= d.startTime + kLnEndThresholdMs) {
-                            if (nxt.endTime > d.endTime + kLnEndThresholdMs) {
-                                for (QHit& k : d.hits) k.lnMult *= kLnReleaseAfter;
-                            } else if (nxt.endTime > 0.0f) {
-                                for (QHit& k : d.hits) k.lnMult *= kLnReleaseBefore;
-                            } else {
-                                for (QHit& k : d.hits) k.lnMult *= kLnTap;
-                            }
-                        }
-                    }
-                }
+                    std::min(1.0f, std::max(0.0f, (kVibroDuration + kVibroTolerance -
+                                                   d.actionDurMs) /
+                                                      kVibroTolerance));
+                const float durationMult = 1.0f - durationValue * (1.0f - kVibroMult);
+                const float foundRatio = 1.0f - static_cast<float>(size) / kVibroMaxLength *
+                                                    (1.0f - kVibroLengthMult);
+                d.manipMult = durationMult * foundRatio;
+                found = true;
+                if (static_cast<float>(size) < kVibroMaxLength) ++size;
             }
+            if (!found) size = 0;
         }
     }
 
-    float calculateOverallDifficulty() {
-        if (data_.empty()) return 0.0f;
+    void computeLnMultiplier() {
+        for (const int idx : list_) {
+            QData& d = pool_[idx];
+            if (d.endTime <= d.startTime) continue;
+            const float durationValue =
+                1.0f - std::min(1.0f, std::max(0.0f, (kLnLayerThreshold + kLnLayerTolerance -
+                                                      (d.endTime - d.startTime)) /
+                                                         kLnLayerTolerance));
+            float mult = 1.0f + durationValue * kLnBaseMult;
+            if (d.next >= 0) {
+                const QData& nxt = pool_[d.next];
+                if (nxt.startTime < d.endTime - kLnEndThresholdMs &&
+                    nxt.startTime >= d.startTime + kLnEndThresholdMs) {
+                    if (nxt.endTime > d.endTime + kLnEndThresholdMs) mult *= kLnReleaseAfter;
+                    else if (nxt.endTime > 0.0f) mult *= kLnReleaseBefore;
+                    else mult *= kLnTap;
+                }
+            }
+            for (int k = 0; k < d.hitCount; ++k) d.hits[k].lnMult = mult;
+        }
+    }
+
+    float overallDifficulty() {
+        if (list_.empty()) return 0.0f;
 
         double sum = 0.0;
-        for (QData& d : data_) {
-            // 上游：CalculateStrainValue 對 totalStrain 累加後再除以 hits 數；
-            // 多次呼叫會在上次結果上累加（7K 第二次運算的上游行為）
-            float add = 0.0f;
-            for (const QHit& h : d.hits) add += d.coeff * d.rollManipMult * h.lnMult;
-            d.totalStrain += add / static_cast<float>(d.hits.size());
+        float mapStart = pool_[list_[0]].startTime, mapEnd = 0.0f;
+        for (const int idx : list_) {
+            QData& d = pool_[idx];
+            for (int k = 0; k < d.hitCount; ++k)
+                d.totalStrain += d.coeff * d.manipMult * d.hits[k].lnMult;
+            d.totalStrain /= static_cast<float>(d.hitCount);
             sum += d.totalStrain;
-        }
-        float calculatedDiff = static_cast<float>(sum / data_.size());
-
-        const int binSize = 1000;
-        std::vector<float> bins;
-        float mapStart = data_.front().startTime, mapEnd = 0.0f;
-        for (const QData& d : data_) {
             mapStart = std::min(mapStart, d.startTime);
             mapEnd = std::max(mapEnd, std::max(d.startTime, d.endTime));
         }
+        float difficulty = static_cast<float>(sum / static_cast<double>(list_.size()));
 
-        // 上游奇數鍵數（7K）走 O(bins×n) 全掃；資料已依 startTime 排序且各元素
-        // 恰落一個 bin，改用等價滑動視窗 O(bins+n)。視窗成員與加總順序（索引遞增）
-        // 與全掃版完全一致 → 浮點結果逐位相同（遊戲中即時 pp 計數器的前綴重算需要此效能）。
-        std::size_t leftIndex = 0, rightIndex = 0;
-        while (leftIndex < data_.size() && data_[leftIndex].startTime < mapStart) ++leftIndex;
-        for (float i = mapStart; i < mapEnd; i += binSize) {
-            float binSum = 0.0f;
-            int binCount = 0;
-            while (rightIndex + 1 < data_.size() &&
-                   data_[rightIndex + 1].startTime < i + binSize)
-                ++rightIndex;
-            if (leftIndex >= data_.size()) {
-                bins.push_back(0.0f);
-                continue;
-            }
-            for (std::size_t k = leftIndex; k <= rightIndex; ++k) {
-                binSum += data_[k].totalStrain;
-                ++binCount;
-            }
-            leftIndex = rightIndex + 1;
-            bins.push_back(binCount > 0 ? binSum / binCount : 0.0f);
+        // 每秒一格取平均 strain
+        constexpr float binSize = 1000.0f;
+        std::vector<float> binStart;
+        for (float t = mapStart; t < mapEnd; t += binSize) binStart.push_back(t);
+        const int binCount = static_cast<int>(binStart.size());
+        std::vector<double> binSum(binStart.size(), 0.0);
+        std::vector<int> binHits(binStart.size(), 0);
+        for (const int idx : list_) {
+            const QData& d = pool_[idx];
+            int b = static_cast<int>((d.startTime - mapStart) / binSize);
+            while (b > 0 && (b >= binCount || d.startTime < binStart[b])) --b;
+            while (b < binCount && d.startTime >= binStart[b] + binSize) ++b;
+            if (b >= binCount) continue;
+            binSum[b] += d.totalStrain;
+            ++binHits[b];
         }
+        std::vector<float> bins(binStart.size(), 0.0f);
+        for (int b = 0; b < binCount; ++b)
+            if (binHits[b] > 0) bins[b] = static_cast<float>(binSum[b] / binHits[b]);
+        if (std::none_of(bins.begin(), bins.end(), [](float s) { return s > 0.0f; })) return 0.0f;
 
-        const bool any = std::any_of(bins.begin(), bins.end(),
-                                     [](float s) { return s > 0.0f; });
-        if (!any) return 0.0f;
-
-        // continuity：以最難的 40% 區段為基準
+        // continuity：各段相對於最難 40% 平均值的比例；越高代表越少輕鬆段落
         std::vector<float> sorted = bins;
         std::sort(sorted.begin(), sorted.end(), std::greater<float>());
-        const std::size_t cutoffPos = sorted.size() * 2 / 5;  // floor(count*0.4)
-        double cutoffSum = 0.0;
-        for (std::size_t i = 0; i < cutoffPos; ++i) cutoffSum += sorted[i];
-        const double easyRatingCutoff = cutoffPos > 0 ? cutoffSum / cutoffPos : 0.0;
-
+        const std::size_t cutoffCount = sorted.size() * 2 / 5;
+        const float cutoff =
+            cutoffCount == 0
+                ? 0.0f
+                : static_cast<float>(std::accumulate(sorted.begin(),
+                                                     sorted.begin() +
+                                                         static_cast<std::ptrdiff_t>(cutoffCount),
+                                                     0.0) /
+                                     static_cast<double>(cutoffCount));
         double contSum = 0.0;
         int contCount = 0;
-        for (float s : bins) {
-            if (s > 0.0f) {
-                contSum += std::sqrt(static_cast<double>(s) / easyRatingCutoff);
-                ++contCount;
-            }
+        for (const float s : bins) {
+            if (s <= 0.0f) continue;
+            contSum += std::sqrt(static_cast<double>(s / cutoff));
+            ++contCount;
         }
         const float continuity = static_cast<float>(contSum / contCount);
 
-        constexpr float maxContinuity = 1.00f, avgContinuity = 0.85f, minContinuity = 0.60f;
-        constexpr float maxAdjustment = 1.05f, avgAdjustment = 1.00f, minAdjustment = 0.90f;
-        float continuityAdjustment;
-        if (continuity > avgContinuity) {
-            const float continuityFactor =
-                1.0f - (continuity - avgContinuity) / (maxContinuity - avgContinuity);
-            continuityAdjustment =
-                std::min(avgAdjustment,
-                         std::max(minAdjustment, continuityFactor * (avgAdjustment -
-                                                                     minAdjustment) +
-                                                     minAdjustment));
+        constexpr float maxCont = 1.00f, avgCont = 0.85f, minCont = 0.60f;
+        constexpr float maxAdj = 1.05f, avgAdj = 1.00f, minAdj = 0.90f;
+        if (continuity > avgCont) {
+            const float f = 1.0f - (continuity - avgCont) / (maxCont - avgCont);
+            difficulty *= std::min(avgAdj, std::max(minAdj, f * (avgAdj - minAdj) + minAdj));
         } else {
-            const float continuityFactor =
-                1.0f - (continuity - minContinuity) / (avgContinuity - minContinuity);
-            continuityAdjustment =
-                std::min(maxAdjustment,
-                         std::max(avgAdjustment, continuityFactor * (maxAdjustment -
-                                                                     avgAdjustment) +
-                                                     avgAdjustment));
+            const float f = 1.0f - (continuity - minCont) / (avgCont - minCont);
+            difficulty *= std::min(maxAdj, std::max(avgAdj, f * (maxAdj - avgAdj) + avgAdj));
         }
-        calculatedDiff *= continuityAdjustment;
 
-        // 短圖 nerf（以 continuity 推估真實 drain time）
-        constexpr float maxShortMapAdjustment = 0.75f;
-        constexpr float shortMapThreshold = 60000.0f;
-        const float trueDrainTime = bins.size() * continuity * binSize;
-        const float shortMapAdjustment = std::min(
-            1.0f, std::max(maxShortMapAdjustment,
-                           0.25f * std::sqrt(trueDrainTime / shortMapThreshold) + 0.75f));
-        calculatedDiff *= shortMapAdjustment;
-
-        return calculatedDiff;
+        // 實際遊玩時間不足 60 秒的譜面降權
+        const float drainTime = static_cast<float>(binCount) * continuity * binSize;
+        difficulty *= static_cast<float>(std::min(
+            1.0, std::max(0.75, 0.25 * std::sqrt(static_cast<double>(drainTime / 60000.0f)) +
+                                    0.75)));
+        return difficulty;
     }
 
     const std::vector<ManiaNote>& notes_;
     int keyCount_;
+    float rate_;
     int mapLength_ = 0;
     float avgDensity_ = 0.0f;
-    std::vector<QData> data_;  // 上游為成員且跨次運算累積（7K 第二次運算疊加於此）
+    std::vector<QData> pool_;
+    std::vector<int> list_;  // 上游的 StrainSolverData，元素為 pool_ 索引
+};
+
+bool startsBefore(const ManiaNote& a, const ManiaNote& b) { return a.startTime < b.startTime; }
+
+// ---- osu!mania ----
+
+// 上游刻意使用舊版 .NET 的不穩定排序；同時間音符的順序會影響星數，必須逐步重現
+class LegacySort {
+public:
+    static void sort(std::vector<ManiaNote>& v) {
+        if (!v.empty()) quickSort(v, 0, static_cast<int>(v.size()) - 1, 32);
+    }
+
+private:
+    using Notes = std::vector<ManiaNote>;
+
+    static void swapIfGreater(Notes& v, int a, int b) {
+        if (a != b && startsBefore(v[b], v[a])) std::swap(v[a], v[b]);
+    }
+
+    static void quickSort(Notes& v, int left, int right, int depth) {
+        do {
+            if (depth == 0) {
+                heapSort(v, left, right);
+                return;
+            }
+            int i = left, j = right;
+            const int middle = i + ((j - i) >> 1);
+            swapIfGreater(v, i, middle);
+            swapIfGreater(v, i, j);
+            swapIfGreater(v, middle, j);
+            const ManiaNote pivot = v[middle];
+            do {
+                while (startsBefore(v[i], pivot)) ++i;
+                while (startsBefore(pivot, v[j])) --j;
+                if (i > j) break;
+                if (i < j) std::swap(v[i], v[j]);
+                ++i;
+                --j;
+            } while (i <= j);
+            --depth;
+            if (j - left <= right - i) {
+                if (left < j) quickSort(v, left, j, depth);
+                left = i;
+            } else {
+                if (i < right) quickSort(v, i, right, depth);
+                right = j;
+            }
+        } while (left < right);
+    }
+
+    static void heapSort(Notes& v, int lo, int hi) {
+        const int n = hi - lo + 1;
+        for (int i = n / 2; i >= 1; --i) downHeap(v, i, n, lo);
+        for (int i = n; i > 1; --i) {
+            std::swap(v[lo], v[lo + i - 1]);
+            downHeap(v, 1, i - 1, lo);
+        }
+    }
+
+    static void downHeap(Notes& v, int i, int n, int lo) {
+        const ManiaNote d = v[lo + i - 1];
+        while (i <= n / 2) {
+            int child = 2 * i;
+            if (child < n && startsBefore(v[lo + child - 1], v[lo + child])) ++child;
+            if (!startsBefore(d, v[lo + child - 1])) break;
+            v[lo + i - 1] = v[lo + child - 1];
+            i = child;
+        }
+        v[lo + i - 1] = d;
+    }
+};
+
+int endOf(const ManiaNote& n) { return std::max(n.startTime, n.endTime); }
+
+bool definitelyBigger(double a, double b) { return a - 1.0 > b; }
+
+double decay(double value, double deltaMs, double base) {
+    return value * std::pow(base, deltaMs / 1000.0);
+}
+
+// ManiaDifficultyCalculator + Strain skill；逐一餵入排序後的音符
+class OsuStrain {
+public:
+    OsuStrain(int keyCount, double rate)
+        : rate_(rate), columns_(static_cast<std::size_t>(keyCount)) {}
+
+    void process(const ManiaNote& note, const ManiaNote& last) {
+        const double start = note.startTime / rate_;
+        const double end = endOf(note) / rate_;
+        const double delta = (note.startTime - last.startTime) / rate_;
+        Column& col = columns_[static_cast<std::size_t>(note.column)];
+
+        if (!any_) sectionEnd_ = std::ceil(start / kSection) * kSection;
+        any_ = true;
+        while (start > sectionEnd_) {
+            savePeak();
+            sectionPeak_ = decay(highestIndividual_, sectionEnd_ - prevStart_, kIndividualDecay) +
+                           decay(overall_, sectionEnd_ - prevStart_, kOverallDecay);
+            sectionEnd_ += kSection;
+        }
+
+        bool overlapping = false;
+        double closestEnd = std::abs(end - start);
+        double holdFactor = 1.0;
+        for (const Column& c : columns_) {
+            if (!c.seen) continue;
+            const bool startedEarlier = definitelyBigger(start, c.start);
+            overlapping |= definitelyBigger(c.end, start) && definitelyBigger(end, c.end) &&
+                           startedEarlier;
+            if (definitelyBigger(c.end, end) && startedEarlier) holdFactor = 1.25;
+            closestEnd = std::min(closestEnd, std::abs(end - c.end));
+        }
+        const double holdAddition =
+            overlapping ? 1.0 / (1.0 + std::exp(0.27 * (30.0 - closestEnd))) : 0.0;
+
+        col.strain = decay(col.strain, col.seen ? start - col.start : start, kIndividualDecay);
+        col.strain += 2.0 * holdFactor;
+        highestIndividual_ = delta <= 1.0 ? std::max(highestIndividual_, col.strain) : col.strain;
+        overall_ = decay(overall_, delta, kOverallDecay) + (1.0 + holdAddition) * holdFactor;
+        current_ += highestIndividual_ + overall_ - current_;
+        sectionPeak_ = std::max(current_, sectionPeak_);
+
+        col.seen = true;
+        col.start = start;
+        col.end = end;
+        prevStart_ = start;
+    }
+
+    double starRating() const {
+        double difficulty = 0.0, weight = 1.0;
+        bool peakUsed = sectionPeak_ <= 0.0;
+        auto add = [&](double strain) {
+            difficulty += strain * weight;
+            weight *= 0.9;
+        };
+        for (const double p : peaks_) {
+            if (!peakUsed && sectionPeak_ >= p) {
+                add(sectionPeak_);
+                peakUsed = true;
+            }
+            add(p);
+        }
+        if (!peakUsed) add(sectionPeak_);
+        return difficulty * 0.018;
+    }
+
+private:
+    struct Column {
+        bool seen = false;
+        double start = 0, end = 0, strain = 0;
+    };
+
+    void savePeak() {
+        if (sectionPeak_ > 0.0)
+            peaks_.insert(std::upper_bound(peaks_.begin(), peaks_.end(), sectionPeak_,
+                                           std::greater<double>()),
+                          sectionPeak_);
+    }
+
+    static constexpr double kSection = 400.0;
+    static constexpr double kIndividualDecay = 0.125;
+    static constexpr double kOverallDecay = 0.30;
+
+    double rate_;
+    std::vector<Column> columns_;
+    std::vector<double> peaks_;  // 由大到小
+    double sectionPeak_ = 0.0, sectionEnd_ = 0.0, prevStart_ = 0.0;
+    double highestIndividual_ = 0.0, overall_ = 1.0, current_ = 0.0;
+    bool any_ = false;
 };
 
 }  // namespace
 
-double quaverDifficulty(const std::vector<ManiaNote>& notes, int keyCount, float rate) {
+double quaverDifficulty(const std::vector<ManiaNote>& notes, int keyCount, double rate) {
     if (notes.size() < 2) return 0.0;
-    if (rate <= 0.0f) rate = 1.0f;
-
-    // 上游依賴已排序的 HitObjects（Qua 載入時會排序）；這裡對穩定副本排序
     std::vector<ManiaNote> sorted = notes;
-    std::stable_sort(sorted.begin(), sorted.end(), [](const ManiaNote& a, const ManiaNote& b) {
-        return a.startTime < b.startTime;
-    });
-
-    Qss solver(sorted, keyCount);
-    if (keyCount % 2 == 0) return solver.compute(rate, QHand::Right);
-    // 奇數鍵數：左右手各跑一次並平均；第二次運算疊加在累積資料上（上游行為）
-    const float a = solver.compute(rate, QHand::Left);
-    const float b = solver.compute(rate, QHand::Right);
-    return (a + b) / 2.0;
+    std::stable_sort(sorted.begin(), sorted.end(), startsBefore);
+    Qss solver(sorted, keyCount, static_cast<float>(rate));
+    if (keyCount % 2 == 0) return solver.compute(QHand::Right);
+    const float left = solver.compute(QHand::Left);
+    const float right = solver.compute(QHand::Right);
+    return (left + right) / 2.0f;
 }
 
-double quaverAccuracy(int nMarv, int nPerf, int nGreat, int nGood, int nOkay, int nMiss) {
-    const double total = nMarv + nPerf + nGreat + nGood + nOkay + nMiss;
-    if (total <= 0) return 0.0;
-    const double sum = 100.0 * nMarv + 98.25 * nPerf + 65.0 * nGreat + 25.0 * nGood -
-                       100.0 * nOkay - 50.0 * nMiss;
-    return std::max(sum / (total * 100.0), 0.0) * 100.0;
+double quaverAccuracy(const HitCounts& counts) {
+    constexpr float kWeights[] = {100.0f, 98.25f, 65.0f, 25.0f, -100.0f, -50.0f};
+    float sum = 0.0f;
+    int total = 0;
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        sum += static_cast<float>(counts[i]) * kWeights[i];
+        total += counts[i];
+    }
+    if (total == 0) return 0.0;
+    return std::max(sum / (static_cast<float>(total) * 100.0f), 0.0f) * 100.0f;
 }
 
 double quaverRating(double difficulty, double accuracy) {
     return difficulty * std::pow(accuracy / 98.0, 6.0);
 }
 
-double osuManiaCustomAccuracy(int n320, int n300, int n200, int n100, int n50, int nMiss) {
-    const double total = n320 + n300 + n200 + n100 + n50 + nMiss;
-    if (total <= 0) return 0.0;
-    return (320.0 * n320 + 300.0 * n300 + 200.0 * n200 + 100.0 * n100 + 50.0 * n50) /
-           (total * 320.0);
+double osuStarRating(const std::vector<ManiaNote>& notes, int keyCount, double rate) {
+    std::vector<ManiaNote> sorted = notes;
+    std::stable_sort(sorted.begin(), sorted.end(), startsBefore);
+    LegacySort::sort(sorted);
+    OsuStrain strain(keyCount, rate);
+    for (std::size_t i = 1; i < sorted.size(); ++i) strain.process(sorted[i], sorted[i - 1]);
+    return strain.starRating();
 }
 
-double osuManiaPP(double starRating, int n320, int n300, int n200, int n100, int n50,
-                  int nMiss) {
-    const double totalHits = n320 + n300 + n200 + n100 + n50 + nMiss;
-    if (totalHits <= 0) return 0.0;
-    const double acc = std::clamp(
-        osuManiaCustomAccuracy(n320, n300, n200, n100, n50, nMiss), 0.0, 1.0);
-    const double difficultyValue =
-        8.0 * std::pow(std::max(starRating - 0.15, 0.05), 2.2) *
-        std::max(0.0, 5.0 * acc - 4.0) * (1.0 + 0.1 * std::min(1.0, totalHits / 1500.0));
-    return difficultyValue;  // 無 NoFail/Easy 時 multiplier = 1.0
+double osuManiaPP(double starRating, const HitCounts& counts) {
+    constexpr int kWeights[] = {320, 300, 200, 100, 50, 0};
+    double sum = 0.0, total = 0.0;
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        sum += counts[i] * kWeights[i];
+        total += counts[i];
+    }
+    const double acc = total > 0.0 ? std::clamp(sum / (total * 320.0), 0.0, 1.0) : 0.0;
+    return 8.0 * std::pow(std::max(starRating - 0.15, 0.05), 2.2) *
+           std::max(0.0, 5.0 * acc - 4.0) * (1.0 + 0.1 * std::min(1.0, total / 1500.0));
 }
 
-double osuEstimateStarRating(double quaverDifficulty) { return quaverDifficulty / 4.4; }
+OsuTimedStars::OsuTimedStars(const std::vector<ManiaNote>& notes, int keyCount, double rate) {
+    std::vector<ManiaNote> inOrder = notes;
+    std::stable_sort(inOrder.begin(), inOrder.end(), startsBefore);
+    std::vector<ManiaNote> sorted = inOrder;
+    LegacySort::sort(sorted);
 
-// counts 順序：Perfect, Great, Good, Bad, Miss
-RatingEstimate estimateRatingsFromCounts(double quaverDiff,
-                                         const std::array<int, 5>& counts) {
+    OsuStrain strain(keyCount, rate);
+    std::size_t next = 1;
+    int latest = 0;
+    for (const ManiaNote& n : inOrder) {
+        for (; next < sorted.size() && endOf(sorted[next]) <= endOf(n); ++next)
+            strain.process(sorted[next], sorted[next - 1]);
+        latest = std::max(latest, endOf(n));
+        times_.push_back(latest);
+        stars_.push_back(strain.starRating());
+    }
+}
+
+double OsuTimedStars::at(double timeMs) const {
+    const auto it = std::upper_bound(times_.begin(), times_.end(), timeMs,
+                                     [](double t, int v) { return t < v; });
+    return it == times_.begin() ? 0.0 : stars_[static_cast<std::size_t>(it - times_.begin()) - 1];
+}
+
+RatingEstimate makeRating(double quaverDiff, double osuStar, const HitCounts& quaver,
+                          const HitCounts& osu) {
     RatingEstimate r;
     r.quaverDiff = quaverDiff;
-
-    // 判定對應（見 pp.h）：OverKey 各級對到兩遊戲「次高」以下相同窗寬的等級
-    const int nPerfect = counts[0];
-    const int nGreat = counts[1];
-    const int nGood = counts[2];
-    const int nBad = counts[3];
-    const int nMiss = counts[4];
-
-    // Quaver：Perfect→Perf / Great→Great / Good→Good / Bad→Okay（Marv 視為 0）
-    r.quaverAcc = quaverAccuracy(0, nPerfect, nGreat, nGood, nBad, nMiss);
+    r.quaverAcc = quaverAccuracy(quaver);
     r.quaverRating = quaverRating(quaverDiff, r.quaverAcc);
-
-    // osu!mania：Perfect→300 / Great→200 / Good→100 / Bad→50（320g 視為 0）
-    r.osuStar = osuEstimateStarRating(quaverDiff);
-    r.osuPP = osuManiaPP(r.osuStar, 0, nPerfect, nGreat, nGood, nBad, nMiss);
+    r.osuStar = osuStar;
+    r.osuPP = osuManiaPP(osuStar, osu);
     return r;
-}
-
-RatingEstimate estimateRatings(double quaverDiff, const PlaySession& session) {
-    return estimateRatingsFromCounts(quaverDiff,
-                                     {session.count(Judgment::Perfect),
-                                      session.count(Judgment::Great),
-                                      session.count(Judgment::Good),
-                                      session.count(Judgment::Bad),
-                                      session.count(Judgment::Miss)});
-}
-
-// 遊戲中即時計數器：取譜面從頭到 songTimeMs 的音符前綴，對前綴重跑 QSS 難度
-// （osu 側同由 quaverDiff 推估 SR），配上目前累積的判定 acc 估值。
-// 每次呼叫都是一次完整 QSS，成本隨前綴長度成長（優化後 6k 音符約 2ms）；
-// 呼叫端應節流（~0.25s 一次），勿每幀呼叫。
-// rate 恆 1.0，與選歌/結算畫面一致。打完時前綴=整張圖，quaverRating/osuPP
-// 與 estimateRatings(quaverDifficulty(整圖), session) 一致。
-RatingEstimate estimateLiveRatings(const PlaySession& session, int keyCount,
-                                   double songTimeMs) {
-    std::vector<ManiaNote> prefix;
-    prefix.reserve(session.notes().size());
-    for (const ManiaNote& n : session.notes()) {
-        if (n.startTime <= songTimeMs) prefix.push_back(n);
-    }
-    return estimateRatings(quaverDifficulty(prefix, keyCount, 1.0f), session);
 }

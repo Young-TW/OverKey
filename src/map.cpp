@@ -53,6 +53,15 @@ int quaKeyCount(const std::string& modeVal) {
     }
 }
 
+// 7K+1 的刮盤軌不含在 Mode 內，需另外加一軌
+bool isScratchLine(const std::string& t) {
+    return t.rfind("HasScratchKey:", 0) == 0 && keyValue(t) == "true";
+}
+
+bool isMineLine(const std::string& t) {
+    return t.rfind("Type:", 0) == 0 && keyValue(t) == "Mine";
+}
+
 // 頂層 key（無縮排、非清單項）
 bool isTopKey(const std::string& raw) {
     return !raw.empty() && raw[0] != ' ' && raw[0] != '\t' && raw[0] != '-';
@@ -71,12 +80,15 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
     int keyCount = 0;
     bool active = false;
     int start = 0, lane = -1, end = -1;
+    bool mine = false;  // 地雷是「不可按」的物件，本遊戲不支援，略過
     auto flush = [&] {
-        if (active && lane >= 1) {
+        if (active && lane >= 1 && !mine) {
             const int k = keyCount > 0 ? keyCount : 4;
             map.notes.push_back({std::clamp(lane - 1, 0, k - 1), start, end});
         }
         active = false;
+        mine = false;
+        start = 0;  // Quaver 省略值為 0 的欄位
         lane = -1;
         end = -1;
     };
@@ -91,6 +103,7 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
             if (t.rfind("AudioFile:", 0) == 0) map.audioFilename = stripQuotes(keyValue(t));
             else if (t.rfind("Title:", 0) == 0) map.title = stripQuotes(keyValue(t));
             else if (t.rfind("Mode:", 0) == 0) keyCount = quaKeyCount(keyValue(t));
+            else if (isScratchLine(t)) ++keyCount;
             inHit = (t.rfind("HitObjects:", 0) == 0);
             continue;
         }
@@ -110,6 +123,8 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
             try { lane = std::stoi(keyValue(t)); } catch (...) {}
         } else if (t.rfind("EndTime:", 0) == 0) {
             try { end = std::stoi(keyValue(t)); } catch (...) {}
+        } else if (isMineLine(t)) {
+            mine = true;
         }
     }
     flush();
@@ -127,12 +142,15 @@ BeatmapInfo loadBeatmapInfoQua(const std::filesystem::path& filename) {
     bool inHit = false;
     bool active = false;
     int start = 0, end = -1;
+    bool mine = false;
     auto flush = [&] {
-        if (active) {
+        if (active && !mine) {
             ++info.noteCount;
             info.lengthMs = std::max(info.lengthMs, std::max(start, end));
         }
         active = false;
+        mine = false;
+        start = 0;
         end = -1;
     };
 
@@ -149,6 +167,7 @@ BeatmapInfo loadBeatmapInfoQua(const std::filesystem::path& filename) {
             else if (t.rfind("Artist:", 0) == 0) info.artist = stripQuotes(keyValue(t));
             else if (t.rfind("DifficultyName:", 0) == 0) info.version = stripQuotes(keyValue(t));
             else if (t.rfind("Mode:", 0) == 0) info.keyCount = quaKeyCount(keyValue(t));
+            else if (isScratchLine(t)) ++info.keyCount;
             else if (t.rfind("SongPreviewTime:", 0) == 0) {
                 try { info.previewTimeMs = std::stoi(keyValue(t)); } catch (...) {}
             }
@@ -168,6 +187,8 @@ BeatmapInfo loadBeatmapInfoQua(const std::filesystem::path& filename) {
             try { start = std::stoi(keyValue(t)); } catch (...) {}
         } else if (t.rfind("EndTime:", 0) == 0) {
             try { end = std::stoi(keyValue(t)); } catch (...) {}
+        } else if (isMineLine(t)) {
+            mine = true;
         }
     }
     flush();
@@ -184,6 +205,7 @@ BeatmapHeader probeBeatmapQua(const std::filesystem::path& filename) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const std::string t = trim(line);
         if (t.rfind("Mode:", 0) == 0) h.keyCount = quaKeyCount(keyValue(t));
+        else if (isScratchLine(t)) ++h.keyCount;
         else if (t.rfind("Title:", 0) == 0) h.title = stripQuotes(keyValue(t));
         else if (t.rfind("Artist:", 0) == 0) h.artist = stripQuotes(keyValue(t));
         else if (t.rfind("DifficultyName:", 0) == 0) h.version = stripQuotes(keyValue(t));
@@ -229,6 +251,11 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
         } else if (section == "[Difficulty]") {
             if (trimmed.rfind("CircleSize", 0) == 0) {
                 keyCount = std::stoi(keyValue(trimmed));
+            } else if (trimmed.rfind("OverallDifficulty", 0) == 0) {
+                try {
+                    map.overallDifficulty = std::stod(keyValue(trimmed));
+                } catch (...) {
+                }
             }
         } else if (section == "[HitObjects]") {
             std::stringstream ss(trimmed);

@@ -40,8 +40,8 @@ void loadMetrics(const std::filesystem::path& path, MapMetrics& m, bool withDiff
     if (!m.info) m.info = loadBeatmapInfo(path);
     if (withDiff && !m.quaverDiff) {
         const Beatmap bm = loadBeatmap(path);
-        m.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount, 1.0f);
-        m.osuStar = osuEstimateStarRating(*m.quaverDiff);
+        m.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount);
+        m.osuStar = osuStarRating(bm.notes, bm.keyCount);
     }
 }
 

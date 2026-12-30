@@ -24,6 +24,15 @@ struct ScoreRecord {
     int errSamples = 0;                      // 誤差樣本數（0 = 無誤差統計）
     int audioOffsetMs = 0;                   // 成績建立時的 audio offset（suggested 用）
     std::array<int, kHistBins> hist{};       // 誤差直方圖（0ms 居中）
+
+    // ---- v3：依原遊戲規則判定的次數（算 pp / rating 用）；全 0 = 舊紀錄無此資料 ----
+    std::array<int, 6> osuCounts{};     // 320/300/200/100/50/miss
+    std::array<int, 6> quaverCounts{};  // Marv/Perf/Great/Good/Okay/Miss
+    bool hasRating() const {
+        for (const int c : osuCounts)
+            if (c > 0) return true;
+        return false;
+    }
 };
 
 // 每譜面（以 .osu 路徑為 key）最佳成績的存檔；純邏輯，無 raylib 依賴。

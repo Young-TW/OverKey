@@ -5,6 +5,8 @@
 #include <sstream>
 #include <vector>
 
+#include "pp.h"
+
 namespace {
 
 // 文字欄位不得含 tab/換行（會破壞 tab 分隔格式），以空白取代
@@ -21,6 +23,7 @@ MenuCache::MenuCache(std::filesystem::path file) : file_(std::move(file)) {
     std::ifstream in(file_);
     if (!in.is_open()) return;
 
+    int diffVersion = 0;
     std::string line;
     while (std::getline(in, line)) {
         std::istringstream ss(line);
@@ -42,6 +45,10 @@ MenuCache::MenuCache(std::filesystem::path file) : file_(std::move(file)) {
             std::getline(ss, rest);
             setSelected(rest);
             dirty_ = false;
+            continue;
+        }
+        if (tag == "diffver") {
+            ss >> diffVersion;
             continue;
         }
         if (tag != "m") continue;
@@ -66,7 +73,7 @@ MenuCache::MenuCache(std::filesystem::path file) : file_(std::move(file)) {
             continue;
         }
         c.hasInfo = (flags & 1) != 0;
-        c.hasDiff = (flags & 2) != 0;
+        c.hasDiff = (flags & 2) != 0 && diffVersion == kDifficultyVersion;
         c.info.title = t[10];
         c.info.artist = t[11];
         c.info.version = t[12];
@@ -150,6 +157,7 @@ void MenuCache::save() {
     if (!out.is_open()) return;
     out << "sort\t" << sortKey_ << '\t' << (sortAsc_ ? 1 : 0) << '\n';
     if (!selectedPath_.empty()) out << "sel\t" << selectedPath_ << '\n';
+    out << "diffver\t" << kDifficultyVersion << '\n';
     for (const auto& [key, c] : items_) {
         const int flags = (c.hasInfo ? 1 : 0) | (c.hasDiff ? 2 : 0);
         if (flags == 0) continue;

@@ -5,11 +5,12 @@
 #include <utility>
 #include <vector>
 
-// 檔案格式（每行一筆，以 tab 分隔，key 放最後可含空白）：
-//   v1: score \t accuracy \t grade \t maxCombo \t key...
+// 檔案格式：每行一筆，tab 分隔。
+//   v3（現行）: v3 \t 欄位=值 \t ... \t path=譜面路徑（固定在最後）。未知欄位略過，便於日後擴充
+// 仍可讀入的舊格式：
+//   v1: score \t accuracy \t grade \t maxCombo \t key
 //   v2: score \t accuracy \t grade \t maxCombo \t v2 \t P,G,Go,B,M \t meanErr \t
-//       errSamples \t audioOffset \t h0,...,h40 \t key...
-// v2 在 maxCombo 後以 "v2" 標記開頭；讀檔無此標記時整段視為 key（v1 相容）。
+//       errSamples \t audioOffset \t h0,...,h40 \t key
 
 namespace {
 
@@ -25,6 +26,44 @@ bool parseCsvInts(const std::string& s, std::array<int, N>& out) {
     return !std::getline(cs, tok, ',');
 }
 
+template <std::size_t N>
+void writeCsv(std::ostream& out, const std::array<int, N>& v) {
+    for (std::size_t i = 0; i < N; ++i) out << (i ? "," : "") << v[i];
+}
+
+// 解析 v3 一行（不含開頭的 "v3\t"）；格式錯誤回傳 false
+bool parseV3(const std::string& line, ScoreRecord& r, std::string& key) {
+    std::size_t pos = 0;
+    try {
+        while (pos < line.size()) {
+            const std::size_t eq = line.find('=', pos);
+            if (eq == std::string::npos) return false;
+            const std::string name = line.substr(pos, eq - pos);
+            if (name == "path") {
+                key = line.substr(eq + 1);
+                return !key.empty();
+            }
+            const std::size_t tab = line.find('\t', eq);
+            if (tab == std::string::npos) return false;
+            const std::string val = line.substr(eq + 1, tab - eq - 1);
+            pos = tab + 1;
+            if (name == "score") r.score = std::stoi(val);
+            else if (name == "acc") r.accuracy = std::stod(val);
+            else if (name == "grade") r.grade = val;
+            else if (name == "combo") r.maxCombo = std::stoi(val);
+            else if (name == "counts") parseCsvInts(val, r.counts);
+            else if (name == "mean") r.meanErrMs = std::stod(val);
+            else if (name == "samples") r.errSamples = std::stoi(val);
+            else if (name == "offset") r.audioOffsetMs = std::stoi(val);
+            else if (name == "hist") parseCsvInts(val, r.hist);
+            else if (name == "osu") parseCsvInts(val, r.osuCounts);
+            else if (name == "quaver") parseCsvInts(val, r.quaverCounts);
+        }
+    } catch (...) {
+    }
+    return false;
+}
+
 }  // namespace
 
 ScoreBook::ScoreBook(std::filesystem::path file) : file_(std::move(file)) {
@@ -33,6 +72,15 @@ ScoreBook::ScoreBook(std::filesystem::path file) : file_(std::move(file)) {
 
     std::string line;
     while (std::getline(in, line)) {
+        if (line.rfind("v3\t", 0) == 0) {
+            ScoreRecord r;
+            std::string key;
+            if (parseV3(line.substr(3), r, key)) {
+                r.valid = true;
+                records_[key] = r;
+            }
+            continue;
+        }
         std::istringstream ss(line);
         ScoreRecord r;
         std::string scoreStr, accStr, comboStr, rest, key;
@@ -106,13 +154,16 @@ void ScoreBook::save() const {
     std::ofstream out(file_, std::ios::trunc);
     if (!out.is_open()) return;
     for (const auto& [key, r] : records_) {
-        out << r.score << '\t' << r.accuracy << '\t' << r.grade << '\t' << r.maxCombo;
-        out << "\tv2\t";
-        for (int i = 0; i < ScoreRecord::kCountFields; ++i)
-            out << r.counts[i] << (i + 1 < ScoreRecord::kCountFields ? "," : "\t");
-        out << r.meanErrMs << '\t' << r.errSamples << '\t' << r.audioOffsetMs << '\t';
-        for (int i = 0; i < ScoreRecord::kHistBins; ++i)
-            out << r.hist[i] << (i + 1 < ScoreRecord::kHistBins ? "," : "\t");
-        out << key << '\n';
+        out << "v3\tscore=" << r.score << "\tacc=" << r.accuracy << "\tgrade=" << r.grade
+            << "\tcombo=" << r.maxCombo << "\tcounts=";
+        writeCsv(out, r.counts);
+        out << "\tmean=" << r.meanErrMs << "\tsamples=" << r.errSamples
+            << "\toffset=" << r.audioOffsetMs << "\thist=";
+        writeCsv(out, r.hist);
+        out << "\tosu=";
+        writeCsv(out, r.osuCounts);
+        out << "\tquaver=";
+        writeCsv(out, r.quaverCounts);
+        out << "\tpath=" << key << '\n';
     }
 }

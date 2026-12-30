@@ -15,6 +15,7 @@ struct Beatmap {
     std::string title;          // [Metadata] Title
     std::string audioFilename;  // [General] AudioFilename（相對於 .osu 所在目錄）
     int keyCount = 7;           // 音軌數（[Difficulty] CircleSize）
+    double overallDifficulty = 8.0;  // [Difficulty] OverallDifficulty（.qua 無此欄位，取 8）
     std::vector<ManiaNote> notes;
 };
 

@@ -50,12 +50,9 @@ took real debugging, kept here so they aren't rediscovered.
 - Measured on an M1, 9.4k-note map, 170x50 pty, before → after. Frame loop
   interval max: 26 → 2.06 ms idle, 23 → 2.00 ms with 8 CPU hogs. Output latency
   p99 on a 600 KB/s terminal: 8600 → 2 ms.
-- **Keep O(ms) recomputes off the frame thread.** The live pp/QR counter is a
-  full QSS re-run (~2 ms on 6k notes); calling it on the main loop cost one
-  guaranteed dropped frame every 250 ms. It now runs on a persistent loader
-  thread over a tiny snapshot (judgment counts + song time + the immutable note
-  list), with a `busy` flag so jobs never pile up. Same lesson as the async
-  loaders below: the frame thread should only render.
+- **Keep O(ms) recomputes off the frame thread.** Difficulty is computed once when a map
+  loads: `OsuTimedStars` stores the star rating after every note, so the live pp counter
+  is a table lookup.
 - **Make the FPS meter cheap.** Fully sorting the sample window every 20 frames
   made the meter itself a periodic frametime spike. It now partial-sorts just the
   worst 1 % into a reused buffer, twice a second.
@@ -182,3 +179,21 @@ osu!/Quaver feel accurate untouched.
 
 `StopMusicStream` on a **paused** stream doesn't rewind — resume first, then
 stop, so retry restarts audio from 0.
+
+## Difficulty, pp and rating
+
+`pp.cpp` ports ppy/osu (`ManiaDifficultyCalculator` 20241007) and Quaver.API
+(`DifficultyProcessorKeys` 0.0.5). Apparent upstream bugs are kept on purpose:
+
+- osu!: notes go through the unstable legacy .NET sort; the order of simultaneous notes
+  changes the star rating.
+- Quaver: for odd key counts the whole note list is appended again for the second pass,
+  on top of the first pass's merged chords and accumulated strain.
+- Compile with `-ffp-contract=off`; C# never fuses multiply-add.
+
+Reference values in `testOfficialDifficulty` come from running the official C# packages on
+the same generated charts. When upstream changes, regenerate them and bump
+`kDifficultyVersion` so cached difficulties are recomputed.
+
+`rating_tracker.cpp` replays input through each game's rules. The Quaver side matches
+`VirtualReplayPlayer`, which is what the Quaver client uses for its rating display.

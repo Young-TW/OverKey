@@ -13,7 +13,7 @@
 // 運作方式：
 //  - 前端持有每張譜面的 MapMetrics（延遲載入、快取於 Entry 內）。
 //  - Title / Grade 排序不需載入檔案（label 與 ScoreBook 即可）；Length / Notes 需要
-//    BeatmapInfo；Difficulty 需要整張解析 + QSS（最重）。前端於背景執行緒呼叫
+//    BeatmapInfo；Difficulty 需要整張解析 + 難度計算（最重）。前端於背景執行緒呼叫
 //    loadMetrics 補齊缺漏的指標。
 //  - 排序用 sortRowLess（缺資料者一律墊底，不隨方向改變）；分組標頭用 groupName，
 //    相鄰同名視為同組。
@@ -32,10 +32,10 @@ bool sortNeedsDiff(SortKey k);
 struct MapMetrics {
     std::optional<BeatmapInfo> info;  // 摘要（長度／音符數／鍵數）
     std::optional<double> quaverDiff; // QSS 難度
-    std::optional<double> osuStar;    // 對應 osu!mania 星級
+    std::optional<double> osuStar;    // osu!mania 星數
 };
 
-// 載入單張指標（只補缺的）。withDiff=true 會整張解析 + QSS（較重，背景執行緒用）。
+// 載入單張指標（只補缺的）。withDiff=true 會整張解析 + 難度計算（較重，背景執行緒用）。
 void loadMetrics(const std::filesystem::path& path, MapMetrics& m, bool withDiff);
 
 // 排序的一列：指標皆指向外部擁有的資料（排序期間須保持有效）。best 可為 nullptr。

@@ -14,6 +14,7 @@
 #include "metric_cache.h"
 #include "play.h"
 #include "pp.h"
+#include "rating_tracker.h"
 #include "scores.h"
 #include "settings.h"
 #include "strutil.h"
@@ -331,6 +332,8 @@ void testScores() {
         rec.hist[17] = 3;
         rec.hist[20] = 140;
         rec.hist[25] = 15;
+        rec.osuCounts = {90, 50, 10, 5, 2, 1};
+        rec.quaverCounts = {80, 60, 10, 5, 2, 1};
 
         ScoreBook sb(f);
         CHECK(!sb.best(key).valid);                                   // 一開始無紀錄
@@ -350,6 +353,7 @@ void testScores() {
         CHECK(r.errSamples == 158 && r.audioOffsetMs == 12);
         CHECK(r.meanErrMs > -3.6 && r.meanErrMs < -3.4);
         CHECK(r.hist[17] == 3 && r.hist[20] == 140 && r.hist[25] == 15);
+        CHECK(r.hasRating() && r.osuCounts[1] == 50 && r.quaverCounts[0] == 80);
     }
     {   // v1 舊格式行（無 v2 欄位）仍要能讀入，延伸欄位保持預設零值
         std::ofstream out(f, std::ios::trunc);
@@ -359,40 +363,144 @@ void testScores() {
         CHECK(r.valid && r.score == 1234 && r.grade == "B" && r.maxCombo == 77);
         CHECK(r.accuracy > 88.4 && r.accuracy < 88.6);
         CHECK(r.errSamples == 0 && r.counts[0] == 0 && r.hist[20] == 0);
+        CHECK(!r.hasRating());
+    }
+    {   // v2 舊格式：讀入後改以 v3 存檔，內容不變
+        std::ofstream out(f, std::ios::trunc);
+        out << "900\t91\tA\t70\tv2\t10,2,1,0,3\t-2.5\t13\t-20\t";
+        for (int i = 0; i < ScoreRecord::kHistBins; ++i) out << (i ? "," : "") << (i == 20 ? 13 : 0);
+        out << "\tmaps/V2 Song.osu\n";
+        out.close();
+        ScoreBook(f).save();
+        const ScoreRecord r = ScoreBook(f).best("maps/V2 Song.osu");
+        CHECK(r.valid && r.score == 900 && r.counts[4] == 3 && r.audioOffsetMs == -20);
+        CHECK(r.hist[20] == 13 && !r.hasRating());
     }
 }
 
-// 即時 pp / Quaver rating 計數器語意：每次以「從頭到此刻的譜面前綴」重算
-// 難度配上目前的判定 acc；前綴為空時為 0，打完時（前綴=整張圖）與
-// estimateRatings(整圖難度) ——即結算畫面數字——一致。
-void testLiveRatings() {
-    std::printf("live ratings\n");
-    const std::vector<ManiaNote> notes = {{0, 1000, -1}, {1, 2000, -1}, {2, 3000, -1},
-                                          {3, 4000, 4500}};  // 3 tap + 1 LN
-    PlaySession s(notes);
+// 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
+// Quaver.API 0.0.5）對同一份音符算出。
+std::vector<ManiaNote> generatedChart(int keys, unsigned seed) {
+    unsigned x = seed;
+    auto rnd = [&](int n) {
+        x = (x * 1103515245u + 12345u) & 0x7fffffffu;
+        return static_cast<int>((x >> 16) % static_cast<unsigned>(n));
+    };
+    std::vector<ManiaNote> notes;
+    std::vector<int> busy(static_cast<std::size_t>(keys), 0);
+    int t = 500;
+    for (int i = 0; i < 400; ++i) {
+        t += 40 + rnd(5) * 35;
+        const int chord = 1 + rnd(3);
+        for (int c = 0; c < chord; ++c) {
+            const int col = rnd(keys);
+            if (busy[static_cast<std::size_t>(col)] > t) continue;
+            int end = -1;
+            if (rnd(4) == 0) end = t + 80 + rnd(8) * 60;
+            busy[static_cast<std::size_t>(col)] = (end > 0 ? end : t) + 1;
+            notes.push_back({col, t, end});
+        }
+    }
+    return notes;
+}
 
-    // 前綴為空（第一個音符還沒到）：兩個計數器都是 0，且不得出現 NaN/inf
-    RatingEstimate live = estimateLiveRatings(s, 7, 500.0);
-    CHECK(live.quaverRating == 0.0 && live.osuPP == 0.0);
+void testOfficialDifficulty() {
+    std::printf("official difficulty\n");
+    struct Golden {
+        int keys;
+        double rate, osu, quaver;
+    };
+    const Golden goldens[] = {
+        {4, 1.0, 4.4711815096987415, 27.70199203491211},
+        {4, 1.5, 6.001586862414484, 35.484317779541016},
+        {5, 1.0, 4.6251413078172865, 34.65935516357422},
+        {5, 1.5, 6.096193644655972, 44.13148498535156},
+        {6, 1.0, 4.977370156930271, 28.726909637451172},
+        {6, 1.5, 6.43216243391642, 36.63124084472656},
+        {7, 1.0, 4.838053947475691, 35.098289489746094},
+        {7, 1.5, 6.425378612504677, 44.81977081298828},
+    };
+    for (const Golden& g : goldens) {
+        const auto notes = generatedChart(g.keys, static_cast<unsigned>(g.keys - 3));
+        CHECK(std::abs(osuStarRating(notes, g.keys, g.rate) - g.osu) < 1e-9);
+        CHECK(std::abs(quaverDifficulty(notes, g.keys, g.rate) - g.quaver) < 1e-4);
+        CHECK(OsuTimedStars(notes, g.keys, g.rate).full() == osuStarRating(notes, g.keys, g.rate));
+    }
+    CHECK(osuStarRating({}, 4) == 0.0 && quaverDifficulty({}, 4) == 0.0);
+    const std::vector<ManiaNote> one = {{0, 1000, -1}};
+    CHECK(osuStarRating(one, 4) == 0.0 && quaverDifficulty(one, 4) == 0.0);
 
-    // 極短前綴（1~2 顆音符）：此處是 QSS continuity 正規化的退化路徑，
-    // 必須回傳有限值（回歸：即時重算常態性遇到 <1s 前綴）
-    s.press(0, 1000);
-    live = estimateLiveRatings(s, 7, 1000.0);  // 前綴 1 顆
-    CHECK(std::isfinite(live.quaverRating) && std::isfinite(live.osuPP));
-    s.press(1, 2000);
-    live = estimateLiveRatings(s, 7, 2100.0);  // 前綴 2 顆、acc 已累積
-    CHECK(std::isfinite(live.quaverRating) && std::isfinite(live.osuPP));
-    CHECK(live.quaverRating > 0.0);
+    // 全 320：5·acc−4 = 1
+    CHECK(std::abs(osuManiaPP(5.0, {1500, 0, 0, 0, 0, 0}) - 8.0 * std::pow(4.85, 2.2) * 1.1) < 1e-9);
+    CHECK(osuManiaPP(5.0, {}) == 0.0);
+    CHECK(quaverAccuracy({10, 0, 0, 0, 0, 0}) == 100.0);
+    CHECK(quaverAccuracy({0, 0, 0, 0, 0, 10}) == 0.0);
+}
 
-    // 全數打完（LN 按住到尾 → 尾 Perfect）：前綴=整張圖 → 與結算數字一致
-    s.press(2, 3000);
-    s.press(3, 4000);
-    s.advance(4500);
-    live = estimateLiveRatings(s, 7, 1.0e9);
-    const RatingEstimate full = estimateRatings(quaverDifficulty(notes, 7, 1.0f), s);
-    CHECK(live.quaverRating == full.quaverRating);
-    CHECK(live.osuPP == full.osuPP);
+void testRatingTracker() {
+    std::printf("rating tracker\n");
+    {  // osu! OD8 判定窗（320 到 16.5ms、300 到 40.5ms、miss 窗到 164.5ms）
+        const std::vector<ManiaNote> notes = {{0, 1000, -1}, {0, 2000, -1}, {0, 3000, -1}, {0, 4000, -1}};
+        OsuManiaJudge j(notes, 8.0, 1.0);
+        j.press(0, 1016);
+        j.press(0, 2017);
+        j.press(0, 2840);  // 早 160ms：miss
+        j.advance(4200);   // 沒按：miss
+        CHECK((j.counts() == HitCounts{1, 1, 0, 0, 0, 2}));
+    }
+    {  // osu! 長押：尾端放寬 1.5 倍；中途放開再按最高 50
+        OsuManiaJudge good({{0, 1000, 2000}}, 8.0, 1.0);
+        good.press(0, 1000);
+        good.release(0, 2024);  // 24/1.5 = 16
+        CHECK((good.counts() == HitCounts{2, 0, 0, 0, 0, 0}));
+        OsuManiaJudge broken({{0, 1000, 2000}}, 8.0, 1.0);
+        broken.press(0, 1000);
+        broken.release(0, 1400);
+        broken.press(0, 1500);
+        broken.release(0, 2000);
+        CHECK((broken.counts() == HitCounts{1, 0, 0, 0, 1, 0}));
+        OsuManiaJudge never({{0, 1000, 2000}}, 8.0, 1.0);
+        never.press(0, 1000);
+        never.advance(2500);  // 一直沒放：miss
+        CHECK((never.counts() == HitCounts{1, 0, 0, 0, 0, 1}));
+    }
+    {  // Quaver：太晚放只降為 Good；提早放是 miss；倍速時判定窗等比放大
+        QuaverJudge late({{0, 1000, 2000}}, 1.0);
+        late.press(0, 1018);
+        late.advance(2500);
+        CHECK((late.counts() == HitCounts{1, 0, 0, 1, 0, 0}));
+        QuaverJudge early({{0, 1000, 2000}}, 1.0);
+        early.press(0, 1019);
+        early.release(0, 1500);
+        CHECK((early.counts() == HitCounts{0, 1, 0, 0, 0, 1}));
+        QuaverJudge fast({{0, 1000, -1}}, 1.5);
+        fast.press(0, 1027);
+        CHECK(fast.counts()[0] == 1);
+    }
+
+    // 完美自動遊玩：全 320 / 全 Marv，結束時的即時值等於結算值
+    Beatmap map;
+    map.keyCount = 7;
+    map.notes = generatedChart(7, 4);
+    RatingTracker t(map, 1.0);
+    const RatingEstimate before = t.live(0.0);
+    CHECK(before.osuPP == 0.0 && before.quaverRating == 0.0);
+    struct Ev { int time; int lane; bool press; };
+    std::vector<Ev> evs;
+    for (const ManiaNote& n : map.notes) {
+        evs.push_back({n.startTime, n.column, true});
+        evs.push_back({n.endTime > 0 ? n.endTime : n.startTime, n.column, false});
+    }
+    std::stable_sort(evs.begin(), evs.end(), [](const Ev& a, const Ev& b) { return a.time < b.time; });
+    for (const Ev& e : evs) e.press ? t.press(e.lane, e.time) : t.release(e.lane, e.time);
+    t.advance(1.0e7);
+    int units = 0;
+    for (const ManiaNote& n : map.notes) units += n.endTime > 0 ? 2 : 1;
+    CHECK(t.osuCounts()[0] == units && t.quaverCounts()[0] == units);
+    CHECK(t.live(1.0e7).osuPP == t.final().osuPP);
+    CHECK(t.final().quaverRating > t.final().quaverDiff);  // (100/98)^6 > 1
+    t.reset();
+    CHECK(t.osuCounts() == HitCounts{} && t.quaverCounts() == HitCounts{});
 }
 
 // 選單搜尋用的字串工具：不分大小寫子字串比對 + UTF-8 輸入編輯
@@ -778,7 +886,8 @@ int main() {
     testSongClock();
     testSongClockSync();
     testSongClockPastAudioEnd();
-    testLiveRatings();
+    testOfficialDifficulty();
+    testRatingTracker();
     testScores();
     testStrutil();
     testPixelCanvas();

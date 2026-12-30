@@ -20,6 +20,7 @@
 #include "scores.h"
 #include "search.h"
 #include "settings.h"
+#include "stats.h"
 #include "strutil.h"
 #include "tui.h"
 
@@ -418,6 +419,8 @@ void testScores() {
     rec.hist[25] = 15;
     rec.osuCounts = {90, 50, 10, 5, 2, 1};
     rec.quaverCounts = {80, 60, 10, 5, 2, 1};
+    rec.keyCount = 4;
+    rec.lanes[2] = {40, 9000, 38, -76.5};
     {
         ScoreBook sb(f);
         CHECK(!sb.best("00ff").valid);
@@ -455,6 +458,8 @@ void testScores() {
         CHECK(r.audioOffsetMs == 12 && r.meanErrMs == -3.5);
         CHECK(r.hist[17] == 3 && r.hist[25] == 15);
         CHECK(r.hasRating() && r.osuCounts[1] == 50 && r.quaverCounts[0] == 80);
+        CHECK(r.keyCount == 4 && r.lanes[2].points == 9000 && r.lanes[2].errSumMs == -76.5);
+        CHECK(r.lanes[1].units == 0 && r.lanes[6].units == 0);
         CHECK(!fs::exists(bak));
     }
     {  // 舊格式 v1 / v2：以路徑對應到雜湊後改存新格式，並保留備份
@@ -567,6 +572,51 @@ void testSearch() {
     const MapMetrics none;
     CHECK(!SearchQuery{"star<9"}.matches(SortRow{&label, &none, nullptr, 0}, 7, now));
     CHECK(!SearchQuery{"acc<100"}.matches(SortRow{&label, &m, nullptr, 0}, 7, now));
+}
+
+void testStats() {
+    std::printf("stats\n");
+    const std::int64_t now = 100 * 86400;
+    std::vector<ScoreRecord> records;
+    auto play = [&](const char* map, double acc, const char* grade, int perfect, std::int64_t at) {
+        ScoreRecord r = scoreOf(100, acc, grade);
+        r.mapHash = map;
+        r.playedAt = at;
+        r.counts = {perfect, 0, 0, 0, 100 - perfect};
+        r.osuCounts = {perfect, 0, 0, 0, 0, 100 - perfect};
+        r.quaverCounts = r.osuCounts;
+        r.keyCount = 4;
+        r.lanes[1] = {10, 1500, 5, 50.0};
+        records.push_back(r);
+    };
+    play("a", 95.0, "S", 95, now - 100);
+    play("a", 100.0, "SS", 100, now - 2 * 86400);
+    play("b", 90.0, "A", 98, now - 90 * 86400);
+    play("gone", 99.0, "S", 100, now);
+    play("a", 10.0, "F", 10, now);
+    records.back().failed = true;
+    const PlayerStats s = computeStats(
+        records,
+        [](const ScoreRecord& r) -> std::optional<RatedDifficulty> {
+            if (r.mapHash == "gone") return std::nullopt;
+            return RatedDifficulty{10.0, 4.0};
+        },
+        now);
+    CHECK(s.plays == 5 && s.failed == 1 && s.maps == 3);
+    CHECK(s.hits == 95 + 100 + 98 + 100 + 10);
+    CHECK(s.averageAccuracy == 96.0);
+    CHECK(s.grades[0] == 1 && s.grades[1] == 1 && s.grades[2] == 1);  // a=SS gone=S b=A
+    CHECK(s.top.size() == 2 && s.top[0].record->accuracy == 100.0);
+    CHECK(std::abs(s.osuTotal - (s.top[0].osuPP + 0.95 * s.top[1].osuPP)) < 1e-9);
+    CHECK(s.playsPerDay[29] == 3 && s.playsPerDay[27] == 1);
+    CHECK(s.lanes[4][1].accuracy == 50.0 && s.lanes[4][1].meanErrMs == 10.0);
+    CHECK(s.lanes[4][0].notes == 0 && s.lanes[7][1].notes == 0);
+
+    PlaySession session({{0, 1000, -1}, {2, 2000, -1}});
+    session.press(0, 1010);
+    session.advance(5000);
+    CHECK(session.lanes()[0].points == 300 && session.lanes()[0].errSumMs == 10.0);
+    CHECK(session.lanes()[2].units == 1 && session.lanes()[2].points == 0);
 }
 
 // 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
@@ -1085,6 +1135,7 @@ int main() {
     testSongClockSync();
     testSongClockPastAudioEnd();
     testMods();
+    testStats();
     testSearch();
     testFavoritesAndRecent();
     testOfficialDifficulty();

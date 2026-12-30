@@ -407,6 +407,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     rec.path = entry.path.string();
                     rec.playedAt = std::time(nullptr);
                     rec.group = group;
+                    rec.keyCount = map.keyCount;
+                    rec.lanes = session.lanes();
                     rec.mods = mods.displayTags();
                     rec.score = session.score();
                     rec.accuracy = session.accuracy();

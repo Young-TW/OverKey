@@ -35,6 +35,16 @@ void writeCsv(std::ostream& out, const std::array<int, N>& v) {
     for (std::size_t i = 0; i < N; ++i) out << (i ? "," : "") << v[i];
 }
 
+// 每軌 units:points:errSamples:errSum，以逗號分隔
+void parseLanes(const std::string& s, std::array<LaneStats, 7>& out) {
+    std::istringstream ss(s);
+    for (LaneStats& l : out) {
+        char c = 0;
+        if (!(ss >> l.units >> c >> l.points >> c >> l.errSamples >> c >> l.errSumMs)) return;
+        ss >> c;
+    }
+}
+
 // 解析 v3 一行（不含開頭的 "v3\t"）；格式錯誤回傳 false
 bool parseV3(const std::string& line, ScoreRecord& r) {
     std::size_t pos = 0;
@@ -57,6 +67,8 @@ bool parseV3(const std::string& line, ScoreRecord& r) {
             else if (name == "rules") r.group.rules = val;
             else if (name == "mods") r.mods = val;
             else if (name == "failed") r.failed = val == "1";
+            else if (name == "keys") r.keyCount = std::stoi(val);
+            else if (name == "lanes") parseLanes(val, r.lanes);
             else if (name == "score") r.score = std::stoi(val);
             else if (name == "acc") r.accuracy = std::stod(val);
             else if (name == "grade") r.grade = val;
@@ -139,6 +151,12 @@ void writeRecord(std::ostream& out, const ScoreRecord& r) {
     writeCsv(out, r.osuCounts);
     out << "\tquaver=";
     writeCsv(out, r.quaverCounts);
+    out << "\tkeys=" << r.keyCount << "\tlanes=";
+    for (std::size_t i = 0; i < r.lanes.size(); ++i) {
+        const LaneStats& l = r.lanes[i];
+        out << (i ? "," : "") << l.units << ':' << l.points << ':' << l.errSamples << ':'
+            << l.errSumMs;
+    }
     out << "\tpath=" << r.path << '\n';
 }
 

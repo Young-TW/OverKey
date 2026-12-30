@@ -393,6 +393,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (e.code == 27 || e.code == 'q') return leave(kMenuQuit);
             if (e.code == 9) return leave(kMenuSettings);  // Tab
             if (e.code == 'm') return leave(kMenuMods);
+            if (e.code == 't') return leave(kMenuStats);
             if (e.code >= '0' + kKeyFilterMin && e.code <= '0' + kKeyFilterMax) {
                 // 數字鍵 4–7 切換鍵數篩選（至少保留一種）
                 keyFilter = toggleKeyFilter(keyFilter, e.code - '0');
@@ -714,7 +715,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                        searching ? "words, or star>4 qd<20 keys=7 length<3:00 notes>1000 acc<95 grade>=A "
                                    "played<7   enter play   esc clear"
                                  : "enter play  r best  h history  p preview  f favorite  F favorites only  "
-                                   "/ search  s/S sort  4-7 keys  m mods  tab settings  q quit",
+                                   "/ search  s/S sort  4-7 keys  t stats  m mods  tab settings  q quit",
                        kGray);
         {  // 鍵數篩選指示（右側）：亮金＝顯示、灰＝隱藏
             int x = term.cols() - 2 - (kKeyFilterMax - kKeyFilterMin + 1) * 3;

@@ -98,10 +98,10 @@ void PlaySession::press(int lane, double songTimeMs) {
     if (best < 0) return;
 
     const double err = songTimeMs - notes_[best].startTime;
-    recordError(err);  // >0 = 偏晚按
+    recordError(lane, err);  // >0 = 偏晚按
 
     const Judgment headJ = judgeByError(bestAbs);
-    addJudgment(headJ);
+    addJudgment(lane, headJ);
     if (headJ != Judgment::Miss) events_.push_back({lane, headJ, err / rules_.rate});
 
     if (notes_[best].endTime > 0) {
@@ -122,12 +122,12 @@ void PlaySession::release(int lane, double songTimeMs) {
 
     const double lenience = rules_.judgeReleases ? kReleaseLenience : 1.0;
     if (songTimeMs < n.endTime - hitWindowMs_ * lenience) {
-        addJudgment(Judgment::Miss);  // 提早放開
+        addJudgment(lane, Judgment::Miss);  // 提早放開
     } else {
         const double err = songTimeMs - n.endTime;
-        recordError(err);
+        recordError(lane, err);
         const Judgment tailJ = judgeByError(std::abs(err) / lenience);
-        addJudgment(tailJ);
+        addJudgment(lane, tailJ);
         if (tailJ != Judgment::Miss) events_.push_back({lane, tailJ, err / rules_.rate});
     }
 }
@@ -141,8 +141,8 @@ void PlaySession::advance(double songTimeMs) {
                 // 頭部通過最大視窗仍未按 → Miss（長押則頭尾都算漏）
                 if (songTimeMs - n.startTime > hitWindowMs_) {
                     state_[i] = NoteState::Done;
-                    addJudgment(Judgment::Miss);
-                    if (n.endTime > 0) addJudgment(Judgment::Miss);
+                    addJudgment(n.column, Judgment::Miss);
+                    if (n.endTime > 0) addJudgment(n.column, Judgment::Miss);
                 }
                 break;
             case NoteState::Holding:
@@ -150,12 +150,12 @@ void PlaySession::advance(double songTimeMs) {
                     if (songTimeMs > n.endTime + hitWindowMs_ * kReleaseLenience) {
                         state_[i] = NoteState::Done;
                         holding_[n.column] = -1;
-                        addJudgment(Judgment::Miss);
+                        addJudgment(n.column, Judgment::Miss);
                     }
                 } else if (songTimeMs >= n.endTime) {  // 一路按到尾端 → 尾部 Perfect
                     state_[i] = NoteState::Done;
                     holding_[n.column] = -1;
-                    addJudgment(Judgment::Perfect);
+                    addJudgment(n.column, Judgment::Perfect);
                     events_.push_back({n.column, Judgment::Perfect, 0.0});
                 }
                 break;
@@ -178,17 +178,19 @@ Judgment PlaySession::judgeByError(double absErrMs) const {
     return Judgment::Miss;
 }
 
-void PlaySession::recordError(double signedErrMs) {
+void PlaySession::recordError(int lane, double signedErrMs) {
     signedErrMs /= rules_.rate;
     signedErrSum_ += signedErrMs;
     ++errSamples_;
+    ++lanes_[static_cast<std::size_t>(lane)].errSamples;
+    lanes_[static_cast<std::size_t>(lane)].errSumMs += signedErrMs;
     const double half = kHistBins / 2.0;
     int bin = static_cast<int>(std::lround(signedErrMs / kHitWindowMs * half) + half);
     bin = std::clamp(bin, 0, kHistBins - 1);
     ++hist_[bin];
 }
 
-void PlaySession::addJudgment(Judgment j) {
+void PlaySession::addJudgment(int lane, Judgment j) {
     if (j == Judgment::None) return;
     lastJudge_ = j;
     ++counts_[static_cast<int>(j)];
@@ -196,6 +198,8 @@ void PlaySession::addJudgment(Judgment j) {
     depleted_ = depleted_ || health_ <= 0.0;
     const int pts = kPoints[static_cast<int>(j)];
     score_ += pts;
+    ++lanes_[static_cast<std::size_t>(lane)].units;
+    lanes_[static_cast<std::size_t>(lane)].points += pts;
     pointsAccum_ += pts;
     if (j == Judgment::Miss) {
         combo_ = 0;

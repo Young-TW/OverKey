@@ -10,6 +10,7 @@
 #include "app/play_screen.h"
 #include "app/result_screen.h"
 #include "app/settings_screen.h"
+#include "app/stats_screen.h"
 #include "rl_compat.h"
 
 namespace {
@@ -98,6 +99,10 @@ int main(int argc, char* argv[]) {
             if (choice == kMenuResult) {  // 歷史最佳結算回放（選單 r 鍵）
                 const ScoreRecord rec = scores.best(entries[selected].hash, mods.scoreGroup());
                 if (rec.valid) viewResult(term, entries[selected], rec);
+                continue;
+            }
+            if (choice == kMenuStats) {
+                runStats(term, entries, scores);
                 continue;
             }
             if (choice == kMenuHistory) {

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "map.h"
+#include "scores.h"
 
 // 判定等級與音符狀態：前端無關的核心型別。
 enum class Judgment { None, Perfect, Great, Good, Bad, Miss };
@@ -98,6 +99,7 @@ public:
     double accuracy() const;  // 0..100
     const char* grade() const;
     const std::array<int, kHistBins>& histogram() const { return hist_; }
+    const std::array<LaneStats, kCols>& lanes() const { return lanes_; }
     int errSamples() const { return errSamples_; }
     double meanErrorMs() const { return errSamples_ ? signedErrSum_ / errSamples_ : 0.0; }
     double songEndMs() const { return songEndMs_; }
@@ -105,8 +107,8 @@ public:
     int firstNoteMs() const { return firstNoteMs_; }  // 第一個音符時間，無音符為 -1
 
 private:
-    void addJudgment(Judgment j);
-    void recordError(double signedErrMs);
+    void addJudgment(int lane, Judgment j);
+    void recordError(int lane, double signedErrMs);
     Judgment judgeByError(double absErrMs) const;
 
     PlayRules rules_;
@@ -126,6 +128,7 @@ private:
     long long pointsAccum_ = 0;
     std::array<int, 6> counts_{};  // 對應 Judgment 列舉
 
+    std::array<LaneStats, kCols> lanes_{};
     double signedErrSum_ = 0.0;
     int errSamples_ = 0;
     std::array<int, kHistBins> hist_{};

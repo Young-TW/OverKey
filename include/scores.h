@@ -15,6 +15,14 @@ struct ScoreGroup {
     bool operator==(const ScoreGroup& o) const;
 };
 
+// 單一軌道的累計（統計各手指準度用）
+struct LaneStats {
+    int units = 0;         // 判定數
+    int points = 0;        // 得分（每個判定滿分 300）
+    int errSamples = 0;
+    double errSumMs = 0.0; // 有號誤差總和（>0 = 偏晚）
+};
+
 // 一場遊玩的成績
 struct ScoreRecord {
     // v2 延伸欄位的尺寸常數（kHistBins 需與 PlaySession::kHistBins 相同）
@@ -25,6 +33,8 @@ struct ScoreRecord {
     std::string path;          // 遊玩當時的譜面路徑（僅供參考與舊紀錄遷移）
     std::int64_t playedAt = 0; // unix 秒；0 = 舊紀錄無此資料
     ScoreGroup group;
+    int keyCount = 0;          // 0 = 舊紀錄無此資料
+    std::array<LaneStats, 7> lanes{};
     std::string mods;          // 不影響計分的 mod 標籤（僅供顯示）
 
     int score = 0;

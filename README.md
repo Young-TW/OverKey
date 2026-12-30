@@ -61,6 +61,8 @@ and `.qua` formats.
 - **Mods** (`m`): song rate 0.5x–2.0x, Mirror, Random, No LN, Hidden, Fail
   (the song ends when health runs out) and Auto-play. Rates
   and No LN are rated for what they are and keep separate bests; Auto-play is not recorded.
+- **Statistics** (`t`): weighted pp and Quaver totals, best grades, top plays, activity and
+  accuracy per lane, which shows the finger that lags behind.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
   under a hash of the map file, so moving or renaming folders loses nothing. Older score
   files are converted on first launch (the original is kept as `.bak`).
@@ -178,6 +180,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
 | Play history (in menu) | `h` |
+| Statistics (in menu) | `t` |
 | Favorite / favorites only (in menu) | `f` / `F` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
 | Menu navigate | `↑↓` or `j k`, Enter, `q` |

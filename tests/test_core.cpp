@@ -1077,6 +1077,17 @@ void testTimeStretch() {
     }
 }
 
+void testPracticeTarget() {
+    std::printf("practice target\n");
+    Practice p;
+    p.stepTarget(-1);
+    CHECK(p.targetAccuracy == 0.0);
+    p.stepTarget(1);
+    CHECK(p.targetAccuracy == 85.0);
+    for (int i = 0; i < 20; ++i) p.stepTarget(1);
+    CHECK(p.targetAccuracy == 99.0);
+}
+
 void testCalibration() {
     std::printf("calibration\n");
     auto play = [](int offset, double mean, int samples) {
@@ -1547,6 +1558,7 @@ int main() {
     testReplay();
     testReplayStore();
     testCalibration();
+    testPracticeTarget();
     testTimeStretch();
     testScores();
     testStrutil();

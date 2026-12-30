@@ -1,6 +1,7 @@
 #include "practice.h"
 
 #include <algorithm>
+#include <iterator>
 
 void PracticeRange::moveFrom(double deltaMs) {
     fromMs = std::clamp(fromMs + deltaMs, 0.0, std::max(0.0, toMs - kMinLengthMs));
@@ -9,6 +10,13 @@ void PracticeRange::moveFrom(double deltaMs) {
 void PracticeRange::moveTo(double deltaMs, double endMs) {
     const double lowest = fromMs + kMinLengthMs;
     toMs = std::clamp(toMs + deltaMs, lowest, std::max(lowest, endMs));
+}
+
+void Practice::stepTarget(int dir) {
+    constexpr int count = static_cast<int>(std::size(kTargets));
+    const auto it = std::find(std::begin(kTargets), std::end(kTargets), targetAccuracy);
+    const int at = it == std::end(kTargets) ? 0 : static_cast<int>(it - std::begin(kTargets));
+    targetAccuracy = kTargets[std::clamp(at + dir, 0, count - 1)];
 }
 
 double mapEndMs(const Beatmap& map) {

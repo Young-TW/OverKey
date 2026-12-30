@@ -113,9 +113,12 @@ int main(int argc, char* argv[]) {
             if (choice == kMenuPractice) {
                 const Entry entry = entries[selected];
                 Mods practiceMods = mods;  // 練習時調整的倍率不影響正式遊玩
-                PracticeRange range;
-                while (runPracticeSetup(term, entry, practiceMods, range))
-                    playSong(term, entry, settings, hit, scores, practiceMods, nullptr, &range);
+                Practice practice;
+                while (runPracticeSetup(term, entry, practiceMods, practice)) {
+                    practice.ratePercent = practiceMods.ratePercent;
+                    playSong(term, entry, settings, hit, scores, practiceMods, nullptr, &practice);
+                    practiceMods.ratePercent = practice.ratePercent;
+                }
                 continue;
             }
             if (choice == kMenuHistory) {

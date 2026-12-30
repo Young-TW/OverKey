@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -36,23 +37,24 @@ constexpr double kLeadInMs = 2000.0;
 constexpr double kLoopGapMs = 500.0;    // 練習段落結束到重新開始的間隔
 constexpr double kFlashDur = 0.18;      // 命中閃光漸淡秒數
 
-// 要打的譜面：原譜（計算難度用）與套用 Mods、裁切練習段落後的譜面
 struct PreparedMap {
-    Beatmap original, map;
+    Beatmap original;  // 原譜（計算難度用）
+    Beatmap full;      // 套用 Mods 後的整張譜面
+    Beatmap map;       // 實際要打的部分
     ScrollField scroll;
     unsigned seed = 0;
 };
 
 PreparedMap prepareMap(const Entry& entry, const Mods& mods, const Settings& settings,
-                       const Replay* replay, const PracticeRange* practice) {
+                       const Replay* replay, const Practice* practice) {
     PreparedMap p;
     p.original = loadBeatmap(entry.path);
     if (p.original.notes.empty()) return p;
     p.seed = replay ? replay->seed : std::random_device{}();
-    p.map = mods.apply(p.original, p.seed);
+    p.full = mods.apply(p.original, p.seed);
     // 變速以整張譜面為準，須在裁切練習段落之前算好
-    if (settings.scrollVelocity) p.scroll = ScrollField{p.map};
-    if (practice) p.map = clipToRange(p.map, *practice);
+    if (settings.scrollVelocity) p.scroll = ScrollField{p.full};
+    p.map = practice ? clipToRange(p.full, practice->range) : p.full;
     return p;
 }
 
@@ -73,7 +75,7 @@ class PlayScreen {
 public:
     PlayScreen(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                ScoreBook& scores, const Mods& mods, PreparedMap prepared, const Replay* replay,
-               const PracticeRange* practice);
+               Practice* practice);
     ~PlayScreen();
     PlayScreen(const PlayScreen&) = delete;
     PlayScreen& operator=(const PlayScreen&) = delete;
@@ -86,6 +88,10 @@ private:
     bool handleReplayKey(const KeyEvent& e);  // 重播的播放控制；回傳是否已處理
     void seekReplay(double targetMs);
     void setSpeed(double speed);
+    bool handlePracticeKey(const KeyEvent& e);  // 練習中調整倍率與段落；回傳是否已處理
+    void stepPracticeRate(int dir);
+    void rebuildPractice();
+    void buildPlayback();
     void pause();
     void handleLane(const KeyEvent& e, double songMs);
     void tickClock(double dtMs);
@@ -108,12 +114,12 @@ private:
     const Entry& entry_;
     Settings& settings_;
     ScoreBook& scores_;
-    const Mods mods_;
+    Mods mods_;
     const Replay* replay_;
-    const PracticeRange* practice_;
+    Practice* practice_;
     const bool scripted_;  // 按鍵來自腳本而非玩家
-    const double rate_;
-    const PreparedMap prepared_;
+    double rate_;
+    PreparedMap prepared_;
     const Beatmap& map_;
     const int keyCount_;
     const int* laneKeys_;
@@ -123,15 +129,16 @@ private:
     double speed_ = 1.0;       // 重播的播放速度（不影響判定）
     double clockRate_ = 1.0;   // 歌曲時間相對實際時間的速度 = 倍率 × 播放速度
 
-    const PlayRules rules_;
+    PlayRules rules_;
     PlaySession session_;
     RatingTracker rating_;  // 與 session_ 吃同一串按鍵，依 osu / Quaver 規則各自判定
-    const NotePositions positions_;
+    NotePositions positions_;
     ScoreRecord prevBest_;
     bool recorded_ = false;  // 是否已提交本局成績
 
+    Sound builtinHit_;
     MusicRes music_;
-    HitSoundBank hitSounds_;
+    std::optional<HitSoundBank> hitSounds_;
 
     SongClock clock_{kLeadInMs};
     bool musicStarted_ = false;
@@ -179,7 +186,7 @@ private:
 
 PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                        ScoreBook& scores, const Mods& mods, PreparedMap prepared,
-                       const Replay* replay, const PracticeRange* practice)
+                       const Replay* replay, Practice* practice)
     : term_(term),
       entry_(entry),
       settings_(settings),
@@ -200,8 +207,8 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
       rating_(map_, rate_, practice ? map_ : applyRules(prepared_.original, mods.scoreGroup())),
       positions_(session_.notes(), prepared_.scroll),
       prevBest_(scores.best(entry.hash, mods.scoreGroup())),
+      builtinHit_(hit),
       music_((entry.path.parent_path() / map_.audioFilename).string().c_str()),
-      hitSounds_(entry.path.parent_path(), map_, session_.notes(), hit, settings),
       canvas_(term.cols(), term.rows()) {
     if (music_.valid()) {
         SetMusicVolume(music_.get(), settings.musicVolume);
@@ -220,9 +227,22 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
     }
     hasImages_ = hasImages_ || settings.noteShape == 2;
 
-    if (replay) {
-        script_ = replay->events;
-    } else if (mods.autoPlay) {
+    buildPlayback();
+    recording_.mapHash = entry.hash;
+    recording_.mods = mods;
+    recording_.seed = prepared_.seed;
+
+    if (practice) restart();
+}
+
+// 依 map_ 準備打擊聲與腳本；譜面內容改變（練習段落）後須重做
+void PlayScreen::buildPlayback() {
+    hitSounds_.emplace(entry_.path.parent_path(), map_, session_.notes(), builtinHit_, settings_);
+    script_.clear();
+    autoHits_.clear();
+    if (replay_) {
+        script_ = replay_->events;
+    } else if (mods_.autoPlay) {
         script_ = autoPlayScript(map_);
         const auto& notes = session_.notes();
         for (std::size_t i = 0; i < notes.size(); ++i) {
@@ -233,14 +253,49 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
         std::sort(autoHits_.begin(), autoHits_.end(),
                   [](const AutoHit& a, const AutoHit& b) { return a.timeMs < b.timeMs; });
     }
-    recording_.mapHash = entry.hash;
-    recording_.mods = mods;
-    recording_.seed = prepared_.seed;
+    if (practice_)
+        loopEndMs_ = std::max(practice_->range.toMs, mapEndMs(map_)) + kLoopGapMs * rate_;
+}
 
-    if (practice) {
-        loopEndMs_ = std::max(practice->toMs, mapEndMs(map_)) + kLoopGapMs * rate_;
-        restart();
+// 練習中改變倍率或段落：重建整局並回到段落起點
+void PlayScreen::rebuildPractice() {
+    mods_.ratePercent = practice_->ratePercent;
+    rate_ = mods_.rate();
+    rules_ = mods_.playRules();
+    prepared_.map = clipToRange(prepared_.full, practice_->range);
+    session_ = PlaySession(map_.notes, rules_);
+    rating_ = RatingTracker{map_, rate_};
+    positions_ = NotePositions{session_.notes(), prepared_.scroll};
+    buildPlayback();
+    setSpeed(1.0);
+    restart();
+    prev_ = Clock::now();  // 重建耗時不得灌進歌曲時鐘
+}
+
+void PlayScreen::stepPracticeRate(int dir) {
+    const int before = mods_.ratePercent;
+    mods_.stepRate(dir);
+    practice_->ratePercent = mods_.ratePercent;
+    if (mods_.ratePercent == before) return;
+    loops_ = 0;  // 不同倍率的準度不互相比較
+    bestLoopAcc_ = 0.0;
+    rebuildPractice();
+}
+
+bool PlayScreen::handlePracticeKey(const KeyEvent& e) {
+    if (e.type != KeyEvent::Press || menuOpen_) return false;
+    PracticeRange range = practice_->range;
+    switch (e.code) {
+        case kKeyUp: stepPracticeRate(1); return true;
+        case kKeyDown: stepPracticeRate(-1); return true;
+        case kKeyLeft: range.moveFrom(songTimeMs_ - range.fromMs); break;
+        case kKeyRight: range.moveTo(songTimeMs_ - range.toMs, mapEndMs(prepared_.full)); break;
+        default: return false;
     }
+    if (clipToRange(prepared_.full, range).notes.empty()) return true;  // 段落內沒有音符
+    practice_->range = range;
+    rebuildPractice();
+    return true;
 }
 
 PlayScreen::~PlayScreen() {
@@ -300,8 +355,8 @@ void PlayScreen::restart() {
     paused_ = false;
     menuOpen_ = false;
     failed_ = false;
-    if (practice_ && practice_->fromMs > kSkipLeadMs * rate_)
-        jumpTo(practice_->fromMs - kSkipLeadMs * rate_);
+    if (practice_ && practice_->range.fromMs > kSkipLeadMs * rate_)
+        jumpTo(practice_->range.fromMs - kSkipLeadMs * rate_);
 }
 
 // 跳到重播的任一時刻：由頭重新判定到該處，結果與一路播放完全相同
@@ -413,6 +468,7 @@ bool PlayScreen::handleKey(const KeyEvent& e) {
         return true;
     }
     if (replay_ && handleReplayKey(e)) return true;
+    if (practice_ && handlePracticeKey(e)) return true;
     if (menuOpen_) return !press || handlePauseKey(e);
     if (!playing_)  // 結算畫面 → 回選單
         return !(press && (e.code == 13 || e.code == 32 || e.code == 27));
@@ -448,7 +504,7 @@ void PlayScreen::playAutoHits() {
     for (; nextAutoHit_ < autoHits_.size(); ++nextAutoHit_) {
         const AutoHit& hit = autoHits_[nextAutoHit_];
         if (hit.timeMs > now + audioLatencyMs_) break;
-        if (hit.timeMs >= now) hitSounds_.play(hit.note, hit.tail);  // 跳過前奏時不補發
+        if (hit.timeMs >= now) hitSounds_->play(hit.note, hit.tail);  // 跳過前奏時不補發
     }
 }
 
@@ -465,14 +521,17 @@ void PlayScreen::update() {
         flashJ_[ev.lane] = ev.judgment;
         errMarks_.push_back({ev.errMs, ev.judgment, frameStart_});
         if (errMarks_.size() > kMaxErrMarks) errMarks_.pop_front();
-        if (!mods_.autoPlay) hitSounds_.play(ev.note, ev.tail);
+        if (!mods_.autoPlay) hitSounds_->play(ev.note, ev.tail);
     }
     if (mods_.autoPlay) playAutoHits();
     if (practice_ && songTimeMs_ >= loopEndMs_) {
         ++loops_;
         lastLoopAcc_ = session_.accuracy();
         bestLoopAcc_ = std::max(bestLoopAcc_, lastLoopAcc_);
-        restart();
+        const bool reached =
+            practice_->targetAccuracy > 0.0 && lastLoopAcc_ >= practice_->targetAccuracy;
+        if (reached) stepPracticeRate(1);
+        if (loops_ > 0) restart();  // 已加速則段落已重新開始
         prev_ = Clock::now();  // 尋址耗時不得灌進歌曲時鐘
         return;
     }
@@ -631,6 +690,13 @@ void PlayScreen::drawHud(const PlayLayout& l) {
                           bestLoopAcc_);
             canvas_.putText(1, 10, buf, kWhite);
         }
+        if (practice_->targetAccuracy > 0.0) {
+            std::snprintf(buf, sizeof(buf), "target %.0f%%", practice_->targetAccuracy);
+            canvas_.putText(1, 11, buf, kSky);
+        }
+        canvas_.putText(1, 12, "\u2191 \u2193 rate", kGray);
+        canvas_.putText(1, 13, "\u2190 start here", kGray);
+        canvas_.putText(1, 14, "\u2192 end here", kGray);
     }
     if (!menuOpen_ && session_.lastJudgment() != Judgment::None) {
         const std::string text = judgeName(session_.lastJudgment());
@@ -674,7 +740,7 @@ void PlayScreen::drawResult() {
 
 void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
               ScoreBook& scores, const Mods& requested, const Replay* replay,
-              const PracticeRange* practice) {
+              Practice* practice) {
     const Mods mods = replay ? replay->mods : requested;
     PreparedMap prepared = prepareMap(entry, mods, settings, replay, practice);
     if (prepared.map.notes.empty()) return;

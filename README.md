@@ -79,7 +79,9 @@ and `.qua` formats.
 - **Statistics** (`t`): weighted pp and Quaver totals, best grades, top plays, activity and
   accuracy per lane, which shows the finger that lags behind.
 - **Practice mode** (`x`): pick a section on the density chart (the hardest part is
-  preselected), set the rate and loop it, with the accuracy of the last and best loop.
+  preselected), set the rate and loop it, with the accuracy of the last and best loop. While
+  playing you can change the rate and move the loop's start or end to where you are. With a
+  target accuracy set, every loop that reaches it speeds the song up by 0.05x.
 - **Replays**: every finished play is saved to `replays/` (a few KB each). Press `w` in the
   history to watch it (pause, seek and change speed; the pressed keys light up), `d` to delete it. When the folder passes the *Replay storage* limit
   (200 MB by default) the oldest ones are removed; replays of your best plays are always kept.
@@ -209,7 +211,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Play history (in menu) | `h`, then `Enter` details / `w` watch replay / `d` delete replay |
 | Watching a replay | `Space` pause / `←` `→` 5 s / `h` `l` 30 s / `↑` `↓` speed 0.25x–4x |
 | Statistics (in menu) | `t` |
-| Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate |
+| Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate / `t` `g` target; while playing `↑` `↓` rate / `←` `→` start or end here |
 | Favorite / favorites only (in menu) | `f` / `F` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
 | All keys (in menu) | `?` |

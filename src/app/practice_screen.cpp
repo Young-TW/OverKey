@@ -25,7 +25,8 @@ std::string timeLabel(double ms) {
 
 }  // namespace
 
-bool runPracticeSetup(Terminal& term, const Entry& entry, Mods& mods, PracticeRange& range) {
+bool runPracticeSetup(Terminal& term, const Entry& entry, Mods& mods, Practice& practice) {
+    PracticeRange& range = practice.range;
     const Beatmap map = loadBeatmap(entry.path);
     if (map.notes.empty()) return false;
     const double endMs = std::max(PracticeRange::kMinLengthMs, mapEndMs(map));
@@ -45,6 +46,8 @@ bool runPracticeSetup(Terminal& term, const Entry& entry, Mods& mods, PracticeRa
             if (e.code == kKeyUp || e.code == kKeyDown || e.code == 9) editEnd = !editEnd;
             if (e.code == '-') mods.stepRate(-1);
             if (e.code == '=' || e.code == '+') mods.stepRate(1);
+            if (e.code == 't') practice.stepTarget(1);
+            if (e.code == 'g') practice.stepTarget(-1);
             double delta = 0.0;
             if (e.code == kKeyLeft) delta = -500.0;
             if (e.code == kKeyRight) delta = 500.0;
@@ -59,7 +62,7 @@ bool runPracticeSetup(Terminal& term, const Entry& entry, Mods& mods, PracticeRa
         canvas.putText(2, 1, "PRACTICE", kGold);
         canvas.putText(12, 1, strutil::ellipsizeDisplay(entry.label, term.cols() - 14), kWhite);
         canvas.putText(2, 2,
-                       "up/down start or end   left/right 0.5s   h/l 5s   -/= rate   enter play   "
+                       "up/down start or end   left/right 0.5s   h/l 5s   -/= rate   t/g target   enter play   "
                        "esc back",
                        kGray);
 
@@ -92,9 +95,14 @@ bool runPracticeSetup(Terminal& term, const Entry& entry, Mods& mods, PracticeRa
                        editEnd ? kWhite : kGray);
         std::snprintf(buf, sizeof(buf), "  Rate    %.2fx", mods.rate());
         canvas.putText(4, y + 2, buf, mods.rateChanged() ? kGold : kGray);
+        if (practice.targetAccuracy > 0.0)
+            std::snprintf(buf, sizeof(buf), "  Target  %.0f%%, then +0.05x", practice.targetAccuracy);
+        else
+            std::snprintf(buf, sizeof(buf), "  Target  off (speed up after a good loop)");
+        canvas.putText(4, y + 3, buf, practice.targetAccuracy > 0.0 ? kGold : kGray);
         std::snprintf(buf, sizeof(buf), "  %d notes in %.1fs  (%.1f per second)", notes,
                       seconds / mods.rate(), notes / seconds * mods.rate());
-        canvas.putText(4, y + 4, buf, kGray);
+        canvas.putText(4, y + 5, buf, kGray);
         canvas.flush(out);
         term.write(out);
         std::this_thread::sleep_for(std::chrono::milliseconds(16));

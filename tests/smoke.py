@@ -333,7 +333,9 @@ def test_menu_hints(game, work):
     game.press("?")
     game.see("KEYS")
     game.wait(lambda s: not s.placements, "the cover to be hidden by the key list")
-    for _ in range(40):
+    for _ in range(60):
+        if "grade>=A" in game.screen.text():
+            break
         game.press(DOWN)
     game.see("grade>=A")
     game.press(ESC)
@@ -540,7 +542,35 @@ def test_ten_keys(game, work):
     game.quit()
 
 
-TESTS = [test_ten_keys, test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
+def test_practice(game, work):
+    """自動遊玩的練習：達標後自動加速，遊玩中調整倍率與段落。"""
+    game.see("Alpha Song")
+    game.press("m", "a", ESC)
+    game.see("MODS AUTO")
+    game.press("x")
+    game.see("PRACTICE")
+    game.press("t")
+    game.see("Target  85%")
+    game.press(ENTER)
+    game.see("loop 1")
+    game.see("1.05x", 20)  # 第一輪 100%，自動加速
+    game.press(UP, UP, UP)
+    game.see("1.20x")
+    game.press(DOWN)
+    game.see("1.15x")
+    game.wait(notes_on_screen, "notes")
+    time.sleep(1.5)
+    game.press(RIGHT)  # 終點移到這裡：段落變短，仍在循環
+    game.wait(notes_on_screen, "notes after moving the end")
+    game.press(ESC, DOWN, DOWN, ENTER)
+    game.see("Rate    1.")
+    game.wait(lambda s: "B" in s.text() and "0:02.7" not in s.text(), "the new end in the setup")
+    game.press(ESC)
+    game.see("OVERKEY")
+    game.quit()
+
+
+TESTS = [test_practice, test_ten_keys, test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
 
 
 def main():

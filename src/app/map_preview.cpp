@@ -59,7 +59,7 @@ void MapPreview::frame(Terminal& term, PixelCanvas& canvas, Loader& loader, cons
     advance(audioPos, frameDtMs, mods.rate());
     updateBackground(term, loader, target);
     if (settings.noteShape == 2 && target.info != nullptr) {
-        const int keyCount = std::clamp(target.info->info.keyCount, 4, 7);
+        const int keyCount = std::clamp(target.info->info.keyCount, kMinKeys, kMaxKeys);
         if (sprites_.prepare(term, keyCount, laneCellsFor(term.cols(), keyCount, settings)))
             placements_.invalidate();
     }
@@ -162,7 +162,7 @@ void MapPreview::draw(PixelCanvas& canvas, const Target& target, const Settings&
         canvas.putText(cols / 2 - (int)std::strlen(msg) / 2, rows / 2, msg, kGray);
         return;
     }
-    const int keyCount = std::clamp(info->info.keyCount, 4, 7);
+    const int keyCount = std::clamp(info->info.keyCount, kMinKeys, kMaxKeys);
     const int laneCells = laneCellsFor(cols, keyCount, settings);
     const int playCells = laneCells * keyCount;
     const int originCol = (cols - playCells) / 2;

@@ -30,10 +30,11 @@ bool keyFilterAllows(int mask, int keyCount) {
            (mask & (1 << keyCount)) != 0;
 }
 
-int toggleKeyFilter(int mask, int keyCount) {
+int toggleKeyFilter(int mask, int keyCount, int present) {
     if (keyCount < kKeyFilterMin || keyCount > kKeyFilterMax) return mask;
     const int bit = 1 << keyCount;
-    if ((mask & kKeyFilterAll) == bit) return mask;  // 唯一亮著的 → 關掉會篩空，拒絕
+    if ((present & bit) == 0) return mask;
+    if ((mask & present) == bit) return mask;  // 唯一亮著的 → 關掉會篩空，拒絕
     return (mask ^ bit) & kKeyFilterAll;
 }
 
@@ -41,7 +42,7 @@ void loadMetrics(const std::filesystem::path& path, MapMetrics& m, bool withDiff
     if (!m.info) m.info = loadBeatmapInfo(path);
     if (withDiff && !m.quaverDiff) {
         const Beatmap bm = loadBeatmap(path);
-        m.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount);
+        m.quaverDiff = quaverDifficulty(bm);
         m.osuStar = osuStarRating(bm.notes, bm.keyCount);
     }
 }

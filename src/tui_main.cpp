@@ -87,7 +87,8 @@ int main(int argc, char* argv[]) {
                                        mapsDir, view, cache, favorites);
             if (choice == kMenuQuit) break;
             if (choice == kMenuSettings) {
-                runSettings(term, settings, suggestAudioOffset(scores.all()));
+                runSettings(term, settings, suggestAudioOffset(scores.all()),
+                            entries.empty() ? 4 : entries[selected].keyCount);
                 trimReplays();
                 saveSettings(settings, kConfigFile);
                 SetSoundVolume(hit, settings.effectVolume);  // 套用新音效音量

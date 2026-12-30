@@ -37,7 +37,7 @@ PlayerStats computeStats(
     };
     PlayerStats s;
     std::unordered_map<std::string, MapBest> maps;
-    std::array<std::array<LaneSum, 7>, 8> laneSums{};
+    std::array<std::array<LaneSum, kMaxKeys>, kMaxKeys + 1> laneSums{};
     double accSum = 0.0;
 
     for (const ScoreRecord& r : records) {
@@ -48,8 +48,8 @@ PlayerStats computeStats(
             if (daysAgo < PlayerStats::kDays)
                 ++s.playsPerDay[static_cast<std::size_t>(PlayerStats::kDays - 1 - daysAgo)];
         }
-        if (r.keyCount >= 4 && r.keyCount <= 7)
-            for (std::size_t l = 0; l < 7; ++l) {
+        if (r.keyCount >= kMinKeys && r.keyCount <= kMaxKeys)
+            for (std::size_t l = 0; l < kMaxKeys; ++l) {
                 LaneSum& sum = laneSums[static_cast<std::size_t>(r.keyCount)][l];
                 sum.units += r.lanes[l].units;
                 sum.points += r.lanes[l].points;
@@ -88,7 +88,7 @@ PlayerStats computeStats(
         return a.osuPP != b.osuPP ? a.osuPP > b.osuPP : a.record < b.record;
     });
     for (std::size_t k = 0; k < laneSums.size(); ++k)
-        for (std::size_t l = 0; l < 7; ++l) {
+        for (std::size_t l = 0; l < kMaxKeys; ++l) {
             const LaneSum& sum = laneSums[k][l];
             if (sum.units == 0) continue;
             s.lanes[k][l] = {static_cast<int>(sum.units),

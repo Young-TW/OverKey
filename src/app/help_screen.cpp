@@ -34,7 +34,7 @@ constexpr Line kLines[] = {
     {"/", "search, esc clears"},
     {"s", "next sort order"},
     {"S", "reverse the order"},
-    {"4 5 6 7", "show or hide key counts"},
+    {"1-9 0", "show or hide a key count"},
     {"f", "mark as favorite"},
     {"F", "favorites only"},
     {"", ""},

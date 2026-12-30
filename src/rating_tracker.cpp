@@ -190,7 +190,7 @@ void QuaverJudge::advance(double timeMs) {
 }
 
 RatingTracker::RatingTracker(const Beatmap& map, double rate, const Beatmap& rated)
-    : quaverDiff_(quaverDifficulty(rated.notes, rated.keyCount, rate)),
+    : quaverDiff_(quaverDifficulty(rated, rate)),
       stars_(rated.notes, rated.keyCount, rate),
       osuInitial_(map.notes, map.overallDifficulty, rate),
       osu_(osuInitial_),

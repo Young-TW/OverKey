@@ -4,8 +4,9 @@
 #include <array>
 #include <filesystem>
 #include <span>
+#include <vector>
 
-class Viewport;
+#include "map.h"
 
 struct Settings {
     static constexpr int kLaneWidthMin = 2, kLaneWidthMax = 24;
@@ -31,42 +32,29 @@ struct Settings {
     int laneWidth = 12;          // 軌道寬度上限（格）
     int judgeLineRow = 3;        // 判定線距底部的列數
     int noteShape = 0;           // 0=Bar 1=Round 2=Round(kitty 圖片, 實驗性)
-    // 7K 鍵位（raylib keycode）；預設 S D F SPACE J K L
-    std::array<int, 7> keys{83, 68, 70, 32, 74, 75, 76};
-    // 6K 鍵位；預設 S D F J K L
-    std::array<int, 6> keys6{83, 68, 70, 74, 75, 76};
-    // 5K 鍵位；預設 D F SPACE J K
-    std::array<int, 5> keys5{68, 70, 32, 74, 75};
-    // 4K 鍵位；預設 D F J K
-    std::array<int, 4> keys4{68, 70, 74, 75};
+    // 各鍵數的鍵位，索引為鍵數（0 不使用）；字母存大寫，其餘為字元碼
+    std::array<std::vector<int>, kMaxKeys + 1> keys{{
+        {},
+        {' '},
+        {'F', 'J'},
+        {'F', ' ', 'J'},
+        {'D', 'F', 'J', 'K'},
+        {'D', 'F', ' ', 'J', 'K'},
+        {'S', 'D', 'F', 'J', 'K', 'L'},
+        {'S', 'D', 'F', ' ', 'J', 'K', 'L'},
+        {'A', 'S', 'D', 'F', 'J', 'K', 'L', ';'},
+        {'A', 'S', 'D', 'F', ' ', 'J', 'K', 'L', ';'},
+        {'A', 'S', 'D', 'F', 'V', 'N', 'J', 'K', 'L', ';'},
+    }};
 
-    // 依鍵數取對應鍵位表（支援 4K–7K）；支援範圍外回傳空 span
+    // 該鍵數的鍵位表；支援範圍外回傳空 span
     std::span<const int> laneKeys(int keyCount) const {
-        switch (keyCount) {
-            case 4: return keys4;
-            case 5: return keys5;
-            case 6: return keys6;
-            case 7: return keys;
-            default: return {};
-        }
+        if (keyCount < kMinKeys || keyCount > kMaxKeys) return {};
+        return keys[static_cast<std::size_t>(keyCount)];
     }
 };
 
 Settings loadSettings(const std::filesystem::path& file);
 void saveSettings(const Settings& s, const std::filesystem::path& file);
-
-// 設定畫面：就地調整，離開時由呼叫端存檔。假設視窗已由外層開啟。
-class SettingsScreen {
-public:
-    explicit SettingsScreen(Settings& settings) : s_(settings) {}
-    void run(Viewport& vp);  // Esc 返回
-
-private:
-    void draw() const;
-
-    Settings& s_;
-    int selected_ = 0;
-    int rebinding_ = -1;  // 正在等待輸入新鍵的軌道索引，-1 = 無
-};
 
 #endif

@@ -38,7 +38,7 @@ struct PlayerStats {
     double quaverTotal = 0.0, osuTotal = 0.0;  // 每張譜最佳一場，由高到低以 0.95^n 加權
     std::vector<Top> top;                 // 依 osu pp 由高到低，每張譜一筆
     std::array<int, kDays> playsPerDay{}; // 最後一格 = 最近 24 小時
-    std::array<std::array<Lane, 7>, 8> lanes{};  // [鍵數][軌道]
+    std::array<std::array<Lane, kMaxKeys>, kMaxKeys + 1> lanes{};  // [鍵數][軌道]
 };
 
 // difficultyOf 回傳空值（譜面已不存在）的紀錄不列入 pp / rating。

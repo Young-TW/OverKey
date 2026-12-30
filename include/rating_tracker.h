@@ -40,7 +40,7 @@ private:
     void missBefore(Lane& lane, int targetMs);  // 命中後，更早的未判定物件強制 miss
 
     std::array<double, 6> windows_{};
-    std::array<Lane, 7> lanes_;
+    std::array<Lane, kMaxKeys> lanes_;
     HitCounts counts_{};
 };
 
@@ -61,7 +61,7 @@ private:
         std::vector<int> heldEnds;  // 按住中的長押尾端時間（先進先出）
     };
     std::array<float, 6> windows_{};
-    std::array<Lane, 7> lanes_;
+    std::array<Lane, kMaxKeys> lanes_;
     HitCounts counts_{};
 };
 

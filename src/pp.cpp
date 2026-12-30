@@ -61,6 +61,10 @@ struct QData {
 int laneToFinger(int column, int keyCount) {
     const int lane = column + 1;
     const int half = keyCount / 2;
+    if (keyCount == 10) {  // 中間兩軌由兩手拇指負責
+        if (lane == half || lane == half + 1) return kThumb;
+        return lane < half ? 1 << (half - 1 - lane) : 1 << (lane - (half + 2));
+    }
     if (lane <= half) return 1 << (half - lane);
     if (keyCount % 2 == 0) return 1 << (lane - (half + 1));
     if (lane == half + 1) return kThumb;
@@ -100,6 +104,7 @@ public:
 private:
     void addNotes(QHand assumeHand) {
         for (const ManiaNote& n : notes_) {
+            if (n.column >= keyCount_) continue;  // 刮盤軌只計入密度，不計入難度
             QData d;
             d.hits[0].finger = laneToFinger(n.column, keyCount_);
             d.hitCount = 1;
@@ -513,6 +518,10 @@ double quaverDifficulty(const std::vector<ManiaNote>& notes, int keyCount, doubl
     const float left = solver.compute(QHand::Left);
     const float right = solver.compute(QHand::Right);
     return (left + right) / 2.0f;
+}
+
+double quaverDifficulty(const Beatmap& map, double rate) {
+    return quaverDifficulty(map.notes, map.keyCount - (map.hasScratch ? 1 : 0), rate);
 }
 
 double quaverAccuracy(const HitCounts& counts) {

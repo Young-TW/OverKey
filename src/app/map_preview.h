@@ -54,7 +54,7 @@ private:
     double time_ = -1.0;       // 平滑播放頭（ms）；<0 ＝ 進場首幀再初始化
     double prevTime_ = 0.0;    // 上一幀播放頭（自動命中偵測用）
     double lastAudio_ = -1.0;  // 上一幀音訊位置（試聽繞回偵測用）
-    std::array<Clock::time_point, 7> flash_{};  // 各軌自動命中閃光時間
+    std::array<Clock::time_point, kMaxKeys> flash_{};  // 各軌自動命中閃光時間
     std::vector<int> density_;  // 全圖音符密度（底部 seek 條）
     double endMs_ = 0.0;        // 最後音符時間（密度圖/時間軸右端）
     int builtFor_ = -1;         // 密度圖已為哪個 entry 建構

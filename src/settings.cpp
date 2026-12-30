@@ -71,34 +71,13 @@ Settings loadSettings(const std::filesystem::path& file) {
                 s.noteShape = std::stoi(val);
             } else if (key == "roundNotes") {  // 舊版相容
                 s.noteShape = (std::stoi(val) != 0) ? 1 : 0;
-            } else if (key == "keys") {
+            } else if (key.rfind("keys", 0) == 0) {  // keysN；沒有數字的 keys 是 7K
+                const int k = key.size() > 4 ? std::stoi(key.substr(4)) : 7;
+                if (k < kMinKeys || k > kMaxKeys) continue;
                 std::stringstream ss(val);
                 std::string tok;
-                int i = 0;
-                while (i < 7 && std::getline(ss, tok, ',')) {
-                    s.keys[i++] = std::stoi(trim(tok));
-                }
-            } else if (key == "keys6") {
-                std::stringstream ss(val);
-                std::string tok;
-                int i = 0;
-                while (i < 6 && std::getline(ss, tok, ',')) {
-                    s.keys6[i++] = std::stoi(trim(tok));
-                }
-            } else if (key == "keys5") {
-                std::stringstream ss(val);
-                std::string tok;
-                int i = 0;
-                while (i < 5 && std::getline(ss, tok, ',')) {
-                    s.keys5[i++] = std::stoi(trim(tok));
-                }
-            } else if (key == "keys4") {
-                std::stringstream ss(val);
-                std::string tok;
-                int i = 0;
-                while (i < 4 && std::getline(ss, tok, ',')) {
-                    s.keys4[i++] = std::stoi(trim(tok));
-                }
+                for (int& code : s.keys[static_cast<std::size_t>(k)])
+                    if (std::getline(ss, tok, ',')) code = std::stoi(trim(tok));
             }
         } catch (...) {
             // 忽略損壞的數值，保留預設
@@ -130,16 +109,10 @@ void saveSettings(const Settings& s, const std::filesystem::path& file) {
     out << "laneWidth=" << s.laneWidth << "\n";
     out << "judgeLineRow=" << s.judgeLineRow << "\n";
     out << "noteShape=" << s.noteShape << "\n";
-    out << "keys=";
-    for (int i = 0; i < 7; ++i) out << (i ? "," : "") << s.keys[i];
-    out << "\n";
-    out << "keys6=";
-    for (int i = 0; i < 6; ++i) out << (i ? "," : "") << s.keys6[i];
-    out << "\n";
-    out << "keys5=";
-    for (int i = 0; i < 5; ++i) out << (i ? "," : "") << s.keys5[i];
-    out << "\n";
-    out << "keys4=";
-    for (int i = 0; i < 4; ++i) out << (i ? "," : "") << s.keys4[i];
-    out << "\n";
+    for (int k = kMinKeys; k <= kMaxKeys; ++k) {
+        out << "keys" << (k == 7 ? "" : std::to_string(k)) << '=';
+        const auto keys = s.laneKeys(k);
+        for (std::size_t i = 0; i < keys.size(); ++i) out << (i ? "," : "") << keys[i];
+        out << "\n";
+    }
 }

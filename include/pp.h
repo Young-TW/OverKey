@@ -16,14 +16,16 @@
 #include "map.h"
 
 // 演算法版本：任一難度公式變動時加一，讓磁碟快取的舊難度失效
-inline constexpr int kDifficultyVersion = 2;
+inline constexpr int kDifficultyVersion = 3;
 
 // 判定次數，由最好到最差：osu 為 320/300/200/100/50/miss，
 // Quaver 為 Marv/Perf/Great/Good/Okay/Miss
 using HitCounts = std::array<int, 6>;
 
-// notes 為 0-based column、ms 時間，順序須為譜面檔內順序；rate 為播放速率
+// notes 為 0-based column、ms 時間，順序須為譜面檔內順序；rate 為播放速率。
+// keyCount 不含刮盤軌；column 超出的音符視為刮盤（官方只計入密度）
 double quaverDifficulty(const std::vector<ManiaNote>& notes, int keyCount, double rate = 1.0);
+double quaverDifficulty(const Beatmap& map, double rate = 1.0);
 double quaverAccuracy(const HitCounts& counts);  // 0..100
 double quaverRating(double difficulty, double accuracy);
 

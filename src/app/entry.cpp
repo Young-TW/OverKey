@@ -5,7 +5,7 @@
 
 namespace {
 
-// 探測單一譜面檔；支援（mania 4K–7K）則填入 out 回傳 true。指標優先套磁碟快取。
+// 探測單一譜面檔；支援（mania 1K–10K）則填入 out 回傳 true。指標優先套磁碟快取。
 bool tryMakeEntry(const fs::path& dir, const fs::path& p, MenuCache& cache,
                   ScoreBook& scores, Entry& out) {
     if (p.extension() != ".osu" && p.extension() != ".qua") return false;

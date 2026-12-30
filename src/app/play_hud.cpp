@@ -92,7 +92,7 @@ void drawHealthBar(PixelCanvas& canvas, const PlayLayout& layout, double health)
 }
 
 void drawLaneKeys(PixelCanvas& canvas, const PlayLayout& layout, const int* laneKeys,
-                  const std::array<bool, 7>& held) {
+                  const std::array<bool, kMaxKeys>& held) {
     for (int c = 0; c < layout.keyCount; ++c) {
         const std::string k =
             laneKeys[c] == 32 ? "SP" : std::string(1, (char)normKey(laneKeys[c]));

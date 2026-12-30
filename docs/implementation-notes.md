@@ -215,6 +215,8 @@ stop, so retry restarts audio from 0.
   on top of the first pass's merged chords and accumulated strain.
 - Compile with `-ffp-contract=off`; C# never fuses multiply-add.
 
+- Quaver: scratch-lane notes count towards note density but not towards strain.
+
 Reference values in `testOfficialDifficulty` come from running the official C# packages on
 the same generated charts. When upstream changes, regenerate them and bump
 `kDifficultyVersion` so cached difficulties are recomputed.

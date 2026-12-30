@@ -116,7 +116,7 @@ void viewResult(Terminal& term, const Entry& entry, const ScoreRecord& rec) {
     rd.accuracy = rec.accuracy;
     rd.score = rec.score;
     rd.maxCombo = rec.maxCombo;
-    rd.rating = makeRating(quaverDifficulty(map.notes, map.keyCount, rec.group.rate),
+    rd.rating = makeRating(quaverDifficulty(map, rec.group.rate),
                            osuStarRating(map.notes, map.keyCount, rec.group.rate), rec.quaverCounts,
                            rec.osuCounts);
     rd.hasRating = rec.hasRating();

@@ -66,7 +66,7 @@ struct PlayRules {
 // 只吃「時間」與「按鍵事件」，不碰渲染/輸入/音訊；命中以事件回報給前端做聲光。
 class PlaySession {
 public:
-    static constexpr int kCols = 7;
+    static constexpr int kCols = kMaxKeys;
     static constexpr int kHistBins = 41;
     // Perfect / Great / Good / Bad 的判定窗（標準難度，實際毫秒）
     static constexpr std::array<double, 4> kWindowMs{35.0, 65.0, 95.0, 125.0};

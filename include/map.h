@@ -5,6 +5,10 @@
 #include <filesystem>
 #include <vector>
 
+// 支援的鍵數範圍（含 Quaver 7K+1 的刮盤軌，算作第 8 軌）
+inline constexpr int kMinKeys = 1;
+inline constexpr int kMaxKeys = 10;
+
 // 音符的打擊聲資訊；對應到檔案見 hitsounds.h
 struct NoteSound {
     static constexpr int kWhistle = 2, kFinish = 4, kClap = 8;
@@ -23,7 +27,7 @@ struct KeySound {
 };
 
 struct ManiaNote {
-    int column;  // 音軌 (0-6)
+    int column;  // 音軌（0 起算）
     int startTime;
     int endTime; // 若為長押則有值，否則為 -1
     NoteSound sound{};
@@ -42,6 +46,7 @@ struct Beatmap {
     std::string title;          // [Metadata] Title
     std::string audioFilename;  // [General] AudioFilename（相對於 .osu 所在目錄）
     int keyCount = 7;           // 音軌數（[Difficulty] CircleSize）
+    bool hasScratch = false;    // 最後一軌是 Quaver 的刮盤軌（不計入 Quaver 難度）
     double overallDifficulty = 8.0;  // [Difficulty] OverallDifficulty（.qua 無此欄位，取 8）
     std::vector<ManiaNote> notes;
     std::vector<std::vector<KeySound>> keySounds;  // 一個音符可同時觸發多個
@@ -74,8 +79,9 @@ struct BeatmapHeader {
     std::string title;
     std::string artist;
     std::string version;
-    // 目前支援的 mania 鍵數：4K–7K
-    bool isSupported() const { return mode == 3 && keyCount >= 4 && keyCount <= 7; }
+    bool isSupported() const {
+        return mode == 3 && keyCount >= kMinKeys && keyCount <= kMaxKeys;
+    }
     // 清單顯示名："Artist - Title [Diff]"；缺 title 時回傳空字串
     std::string label() const {
         if (title.empty()) return "";

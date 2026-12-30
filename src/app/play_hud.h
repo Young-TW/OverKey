@@ -32,7 +32,7 @@ void drawHealthBar(PixelCanvas& canvas, const PlayLayout& layout, double health)
 
 // held：各軌是否按住，按住的鍵位以亮底顯示（重播用）
 void drawLaneKeys(PixelCanvas& canvas, const PlayLayout& layout, const int* laneKeys,
-                  const std::array<bool, 7>& held);
+                  const std::array<bool, kMaxKeys>& held);
 
 // 重播的播放進度與操作說明；左上角為第 (x, y) 格
 void drawReplayStatus(PixelCanvas& canvas, int x, int y, double timeMs, double endMs,

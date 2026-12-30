@@ -3,11 +3,11 @@
 [![CI](https://github.com/Young-TW/OverKey/actions/workflows/ci.yml/badge.svg)](https://github.com/Young-TW/OverKey/actions/workflows/ci.yml)
 
 A falling-rhythm game (osu!mania-style) in C++20 that runs **entirely in the
-terminal** (TUI). Supports **4K, 5K, 6K and 7K** mania beatmaps in the `.osu`
+terminal** (TUI). Supports **1K to 10K** mania beatmaps in the `.osu`
 and `.qua` formats.
 
 ```
-選歌（4K–7K 鍵數篩選，hover 試聽副歌）→ 倒數 → 下落遊玩（長押、可調速、聲光）
+選歌（1K–10K 鍵數篩選，hover 試聽副歌）→ 倒數 → 下落遊玩（長押、可調速、聲光）
 → 暫停選單 → 結算（評級、誤差直方圖、offset 建議）→ 回選單
 ```
 
@@ -15,8 +15,8 @@ and `.qua` formats.
 
 - **Terminal-native**: no window, no OpenGL — pure truecolor TUI with a
   raylib-free logic core (`PlaySession` + `SongClock`) underneath.
-- **4K–7K** mania support: 4K/5K/6K/7K beatmaps (column mapping driven by the
-  beatmap's key count), each with its own default and rebindable key layout.
+- **1K–10K** mania support, including Quaver's 7K+1 scratch lane (played as 8K), each key
+  count with its own default and rebindable key layout.
 - **5-tier judgment**: Perfect / Great / Good / Bad / Miss, with combo and accuracy.
 - **Vertical hit-error meter** beside the playfield: an
   osu-style judgment bar drawn vertically — center line is 0 ms, up = early,
@@ -43,9 +43,8 @@ and `.qua` formats.
   `length<3:00`, `notes>=1000`, `acc<95`, `grade>=A` or `played<7` (days ago).
 - **Favorites**: `f` marks the selected map, `Shift+F` shows only favorites. Sort by
   *recently played* to get back to what you were working on.
-- **Key-count filter** (Quaver-style): toggle 4K/5K/6K/7K chips with the number keys
-  `4`–`7` to show only beatmaps of those key counts; at least one key count always
-  stays on.
+- **Key-count filter** (Quaver-style): the number keys (`0` = 10K) show or hide the key counts
+  found in your library; at least one always stays on.
 - **Map preview** (Quaver-style): press `F1` or `p` in song select for a full-screen
   autoplay mini-playfield synced to the looping chorus preview (self-running loop when
   the map has no audio) with the current mods applied, plus a full-map note-density bar along the bottom — `←`/`→`
@@ -60,7 +59,7 @@ and `.qua` formats.
 - **Appearance**: five lane color themes plus a custom one (in the
   settings: `←`/`→` changes the hue, `Enter` types an RRGGBB value), lane width and judgment line height.
 - **Settings** (persisted to `overkey.cfg`): audio offset, visual offset,
-  scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
+  scroll speed, music/effect volume, per-lane keybinds for every key count.
 - **Play history**: the song panel shows your recent accuracy trend, and `h` opens every
   play of a map with an accuracy chart, rating and pp; `Enter` reopens any result screen.
 - **Mods** (`m`):
@@ -139,7 +138,7 @@ The repo ships one bundled chart, **`maps/OverKey Sample/7K Tutorial.osu`** — 
 7K pattern with no audio or background, so the game has something to play on first
 launch. Drop your own beatmaps into `maps/` alongside it (they stay out of git).
 
-Point the game at a folder of beatmaps (4K–7K); non-mania and other key counts are
+Point the game at a folder of beatmaps (1K–10K); non-mania and other key counts are
 filtered out automatically. Both formats are supported:
 
 - **osu!mania** `.osu` (archives: `.osz`)
@@ -196,13 +195,15 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Lanes (6K default) | `S D F J K L` |
 | Lanes (5K default) | `D F Space J K` |
 | Lanes (4K default) | `D F J K` |
+| Lanes (8K / 9K / 10K default) | `A S D F J K L ;` / with `Space` in the middle / with `V N` in the middle |
+| Lanes (1K / 2K / 3K default) | `Space` / `F J` / `F Space J` |
 | Pause | `Esc` |
 | Quick retry | `` ` `` / `~` |
 | Scroll speed | `3` slower / `4` faster |
 | Settings (from menu) | `Tab` |
 | Mods (from menu) | `m`, then `↑` `↓` select / `←` `→` change / `a` auto-play / `r` reset all |
 | Search maps (in menu) | `/`, Esc clears |
-| Key-count filter (in menu) | `4` `5` `6` `7` |
+| Key-count filter (in menu) | `1`–`9`, `0` = 10K |
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
 | Play history (in menu) | `h`, then `Enter` details / `w` watch replay / `d` delete replay |

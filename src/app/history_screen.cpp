@@ -75,7 +75,7 @@ bool runHistory(Terminal& term, const Entry& entry, ScoreBook& scores, int& sele
         const auto [it, added] = byGroup.try_emplace(groupLabel(r.group));
         if (!added) continue;
         const Beatmap map = applyRules(original, r.group);
-        it->second = {quaverDifficulty(map.notes, map.keyCount, r.group.rate),
+        it->second = {quaverDifficulty(map, r.group.rate),
                       osuStarRating(map.notes, map.keyCount, r.group.rate)};
     }
 

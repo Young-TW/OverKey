@@ -156,7 +156,7 @@ private:
     std::size_t nextAutoHit_ = 0;
     Replay recording_;  // 本局的按鍵紀錄
     double judgedUntilMs_ = -kLeadInMs;
-    std::array<bool, 7> held_{};  // 各軌目前是否按住
+    std::array<bool, kMaxKeys> held_{};  // 各軌目前是否按住
 
     double loopEndMs_ = 0.0;  // 練習：每輪結束的時間與各輪準度
     int loops_ = 0;
@@ -168,8 +168,8 @@ private:
     RoundSprites sprites_;  // 圓形音符 kitty 版（shape==2）
     int bgW_ = 0, bgH_ = 0;
     bool hasImages_ = false;
-    std::array<Clock::time_point, 7> flashAt_{};  // 各軌道最近命中時間
-    std::array<Judgment, 7> flashJ_{};
+    std::array<Clock::time_point, kMaxKeys> flashAt_{};  // 各軌道最近命中時間
+    std::array<Judgment, kMaxKeys> flashJ_{};
     std::deque<ErrMark> errMarks_;
     FpsMeter fps_;
     Clock::time_point frameStart_{};
@@ -190,7 +190,7 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
       rate_(mods.rate()),
       prepared_(std::move(prepared)),
       map_(prepared_.map),
-      keyCount_(std::clamp(map_.keyCount, 4, 7)),
+      keyCount_(std::clamp(map_.keyCount, kMinKeys, kMaxKeys)),
       laneKeys_(settings.laneKeys(keyCount_).data()),
       offset_(settings.audioOffsetMs * rate_),
       visualOffset_(settings.visualOffsetMs * rate_),
@@ -634,7 +634,7 @@ void PlayScreen::drawHud(const PlayLayout& l) {
     if (replay_)
         drawReplayStatus(canvas_, 1, 10, songTimeMs_, session_.songEndMs(), speed_,
                          paused_ && !menuOpen_);
-    drawLaneKeys(canvas_, l, laneKeys_, scripted_ ? held_ : std::array<bool, 7>{});
+    drawLaneKeys(canvas_, l, laneKeys_, scripted_ ? held_ : std::array<bool, kMaxKeys>{});
     drawErrorMeter(canvas_, errMarks_, frameStart_, l, rules_.windowScale);
     if (mods_.failing) drawHealthBar(canvas_, l, session_.health());
 }

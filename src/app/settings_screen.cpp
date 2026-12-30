@@ -52,7 +52,8 @@ int toStoredKey(int kittyCode) {
 
 }  // namespace
 
-void runSettings(Terminal& term, Settings& settings, std::optional<int> suggestedOffset) {
+void runSettings(Terminal& term, Settings& settings, std::optional<int> suggestedOffset,
+                 int keyCount) {
     struct Item {
         const char* label;
         std::function<std::string()> value;
@@ -134,32 +135,12 @@ void runSettings(Terminal& term, Settings& settings, std::optional<int> suggeste
              const int at = it == std::end(kLimits) ? 3 : static_cast<int>(it - kLimits);
              s.replayLimitMB = kLimits[std::clamp(at + d, 0, kCount - 1)];
          }},
+        {"Key bindings for", [&] { return text("%dK", keyCount); },
+         [&](int d) { step(keyCount, d, kMinKeys, kMaxKeys); }},
     };
-    // 數值欄位之後是鍵位，每種鍵數一段
-    struct KeyColumn {
-        int keys;
-        int* slots;
-        int firstField;
-    };
+    // 項目之後是所選鍵數的鍵位，一軌一列
     const int itemCount = static_cast<int>(items.size());
-    const KeyColumn columns[] = {{7, s.keys.data(), itemCount},
-                                 {6, s.keys6.data(), itemCount + 7},
-                                 {5, s.keys5.data(), itemCount + 13},
-                                 {4, s.keys4.data(), itemCount + 18}};
-    const int fields = itemCount + 22;
-    auto keySlot = [&](int field) -> int* {
-        for (const KeyColumn& c : columns)
-            if (field >= c.firstField && field < c.firstField + c.keys)
-                return c.slots + (field - c.firstField);
-        return nullptr;
-    };
-    // 欄位在內容中的列（未捲動）
-    auto rowOf = [&](int field) {
-        for (const KeyColumn& c : columns)
-            if (field >= c.firstField && field < c.firstField + c.keys)
-                return itemCount + 2 + field - c.firstField;
-        return field;
-    };
+    auto laneKeys = [&]() -> std::vector<int>& { return s.keys[static_cast<std::size_t>(keyCount)]; };
 
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
@@ -175,11 +156,12 @@ void runSettings(Terminal& term, Settings& settings, std::optional<int> suggeste
 
         for (const KeyEvent& e : term.poll()) {
             if (e.type != KeyEvent::Press) continue;
+            const int fields = itemCount + keyCount;
             if (rebinding >= 0) {
                 if (e.code == 27) {
                     rebinding = -1;  // 取消
                 } else if (e.code >= 32 && e.code <= 126) {  // 僅接受可列印鍵
-                    if (int* slot = keySlot(rebinding)) *slot = toStoredKey(e.code);
+                    laneKeys()[static_cast<std::size_t>(rebinding - itemCount)] = toStoredKey(e.code);
                     rebinding = -1;
                 }
                 continue;
@@ -217,8 +199,8 @@ void runSettings(Terminal& term, Settings& settings, std::optional<int> suggeste
         // 視窗放不下時跟著選取項捲動
         constexpr int kTop = 3;
         const int visible = std::max(1, term.rows() - kTop - 3);
-        const int contentRows = itemCount + 9;
-        const int scroll = std::clamp(rowOf(selected) - visible / 2, 0,
+        const int contentRows = itemCount + keyCount;
+        const int scroll = std::clamp(selected - visible / 2, 0,
                                       std::max(0, contentRows - visible));
         auto put = [&](int x, int row, const std::string& t, Rgb c) {
             if (row >= scroll && row < scroll + visible) canvas.putText(x, kTop + row - scroll, t, c);
@@ -239,19 +221,14 @@ void runSettings(Terminal& term, Settings& settings, std::optional<int> suggeste
                 for (int c = 0; c < 7; ++c)
                     put(40 + c * 3, i, "\u2588\u2588", laneColor(c, 7));
         }
-        for (int c = 0; c < static_cast<int>(std::size(columns)); ++c) {
-            const KeyColumn& column = columns[c];
-            const int x = 4 + c * 18;
-            put(x, itemCount + 1, std::to_string(column.keys) + "K KEYBINDS", kGray);
-            for (int i = 0; i < column.keys; ++i) {
-                const int field = column.firstField + i;
-                const bool sel = field == selected;
-                put(x, rowOf(field), (sel ? "> " : "  ") + std::to_string(i + 1),
-                    sel ? kWhite : kGray);
-                put(x + 10, rowOf(field),
-                    rebinding == field ? "press..." : keyLabel(column.slots[i]),
-                    sel ? kGold : kWhite);
-            }
+        for (int lane = 0; lane < keyCount; ++lane) {
+            const int field = itemCount + lane;
+            const bool sel = field == selected;
+            put(6, field, (sel ? "> lane " : "  lane ") + std::to_string(lane + 1), sel ? kWhite : kGray);
+            put(28, field,
+                rebinding == field ? "press..." : keyLabel(laneKeys()[static_cast<std::size_t>(lane)]),
+                sel ? kGold : kWhite);
+            put(40, field, "\u2588\u2588", laneColor(lane, keyCount));
         }
         canvas.putText(4, term.rows() - 2,
                        typingColor ? "type a color as RRGGBB   esc cancel"

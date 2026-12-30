@@ -144,6 +144,7 @@ class Screen:
 
 class Game:
     def __init__(self, binary, workdir, cols=120, rows=40):
+        self.binary = binary
         self.screen = Screen(cols, rows)
         self.master, slave = pty.openpty()
         self.set_size(cols, rows)
@@ -225,6 +226,8 @@ class Game:
             raise AssertionError("\n".join(self.screen.errors))
 
     def close(self):
+        if not self.alive:
+            return
         if self.proc.poll() is None:
             os.killpg(self.proc.pid, signal.SIGKILL)
             self.proc.wait()
@@ -340,7 +343,7 @@ def test_menu_hints(game, work):
 
 
 def notes_on_screen(s):
-    return {k: p for k, p in s.placements.items() if 1 <= k[0] <= 7}
+    return {k: p for k, p in s.placements.items() if 1 <= k[0] <= 10}
 
 
 def test_preview(game, work):
@@ -498,8 +501,7 @@ def test_settings(game, work):
     game.see("Custom")
     game.press(*[UP] * 10)
     game.press(UP)  # 環狀移到最後一個鍵位，須捲動才看得到
-    game.see("4K KEYBINDS")
-    game.wait(lambda s: re.search(r"> 4 +K", s.text()), "the last key binding")
+    game.wait(lambda s: re.search(r"> lane 4 +K", s.text()), "the last key binding")
     game.press(ENTER)
     game.see("press...")
     game.press("p")
@@ -514,7 +516,31 @@ def test_settings(game, work):
             raise AssertionError(f"{line} not saved:\n{saved}")
 
 
-TESTS = [test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
+def test_ten_keys(game, work):
+    write_map(os.path.join(work, "maps", "ten"), "Ten Song", 10,
+              [(i % 10, 500 + i * 100, 0) for i in range(20)], audio=False, background=False)
+    game.press("q")
+    game.proc.wait(10)
+    game.close()
+    game.__init__(game.binary, work, 150, 40)
+    game.see("4K 7K 10K")
+    game.press("4", "7")
+    game.gone("Alpha Song")
+    game.press("m", "a", ESC)
+    game.see("AUTO")
+    game.press(ENTER)
+    game.see("SCORE")
+    game.wait(lambda s: any(k[0] == 10 for k in s.placements), "a note in lane 10")
+    with game.screen.lock:
+        check_playfield(game.screen, 10)
+    game.see("RESULT")
+    game.see("100.00%")
+    game.press(ENTER)
+    game.see("OVERKEY")
+    game.quit()
+
+
+TESTS = [test_ten_keys, test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
 
 
 def main():

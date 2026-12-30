@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 
 #include "calibration.h"
@@ -114,12 +115,14 @@ void testMapParsing() {
     CHECK(bm4.notes[0].column == 0);
     CHECK(bm4.notes[1].column == 3);
 
-    // 篩選：4K–7K 支援；非 mania、支援範圍外鍵數不支援
+    // 篩選：1K–10K 支援；非 mania、支援範圍外鍵數不支援
     CHECK(probeBeatmap(writeOsu("4k2.osu", 3, 4, -1, ho4)).isSupported());
     CHECK(probeBeatmap(writeOsu("5k.osu", 3, 5, -1, ho4)).isSupported());     // 5K 支援
     CHECK(probeBeatmap(writeOsu("6k.osu", 3, 6, -1, ho4)).isSupported());     // 6K 支援
     CHECK(!probeBeatmap(writeOsu("std.osu", 0, 5, -1, ho4)).isSupported());   // 非 mania
-    CHECK(!probeBeatmap(writeOsu("8k.osu", 3, 8, -1, ho4)).isSupported());    // 8K 未支援
+    CHECK(probeBeatmap(writeOsu("1k.osu", 3, 1, -1, ho4)).isSupported());
+    CHECK(probeBeatmap(writeOsu("10k.osu", 3, 10, -1, ho4)).isSupported());
+    CHECK(!probeBeatmap(writeOsu("12k.osu", 3, 12, -1, ho4)).isSupported());
 
     // findHitSound：無取樣→空；有則找到並依優先序
     const fs::path dir = p.parent_path();
@@ -128,6 +131,27 @@ void testMapParsing() {
     CHECK(findHitSound(dir) == dir / "drum-hitnormal.ogg");
     { std::ofstream(dir / "normal-hitnormal.wav") << "x"; }
     CHECK(findHitSound(dir) == dir / "normal-hitnormal.wav");  // normal 優先於 drum
+}
+
+void testOldOsuOffset() {
+    std::printf("old .osu offset\n");
+    const fs::path f = fs::temp_directory_path() / "overkey_test" / "v4.osu";
+    for (const int version : {4, 5}) {
+        {
+            std::ofstream out(f, std::ios::trunc);
+            out << "\xEF\xBB\xBFosu file format v" << version
+                << "\r\n\r\n[General]\r\nMode: 3\r\nPreviewTime: 500\r\n[Difficulty]\r\n"
+                   "CircleSize:4\r\n[TimingPoints]\r\n100,500\r\n[HitObjects]\r\n"
+                   "64,192,1000,1,0\r\n64,192,2000,128,0,3000:0:0:0:0:\r\n";
+        }
+        const int shift = version < 5 ? 24 : 0;
+        const Beatmap m = loadBeatmap(f);
+        CHECK(m.notes.size() == 2 && m.notes[0].startTime == 1000 + shift);
+        CHECK(m.notes.size() == 2 && m.notes[1].endTime == 3000 + shift);
+        CHECK(m.timingPoints.size() == 1 && m.timingPoints[0].time == 100 + shift);
+        const BeatmapInfo info = loadBeatmapInfo(f);
+        CHECK(info.lengthMs == 2000 + shift && info.previewTimeMs == 500 + shift);
+    }
 }
 
 void testQuaParsing() {
@@ -809,6 +833,26 @@ void testOfficialDifficulty() {
         CHECK(std::abs(quaverDifficulty(notes, g.keys, g.rate) - g.quaver) < 1e-4);
         CHECK(OsuTimedStars(notes, g.keys, g.rate).full() == osuStarRating(notes, g.keys, g.rate));
     }
+    // 其餘鍵數與刮盤軌（最後一軌，只有 Quaver 難度會排除）
+    struct Extra {
+        int keys;
+        bool scratch;
+        double osu, quaver;
+    };
+    const Extra extras[] = {
+        {1, false, 3.187913128681, 12.259546}, {2, false, 3.967688718729, 7.926004},
+        {3, false, 4.489530569504, 34.358967}, {8, false, 5.318475115889, 29.434063},
+        {9, false, 5.041757022703, 33.841183}, {10, false, 5.164706649783, 27.820984},
+        {5, true, 4.890086057486, 25.733274},  {8, true, 4.840863108072, 30.815365},
+    };
+    for (const Extra& e : extras) {
+        Beatmap map;
+        map.keyCount = e.keys;
+        map.hasScratch = e.scratch;
+        map.notes = generatedChart(e.keys, static_cast<unsigned>(e.keys + 20 + e.scratch));
+        CHECK(std::abs(osuStarRating(map.notes, map.keyCount) - e.osu) < 1e-9);
+        CHECK(std::abs(quaverDifficulty(map) - e.quaver) < 1e-4);
+    }
     CHECK(osuStarRating({}, 4) == 0.0 && quaverDifficulty({}, 4) == 0.0);
     const std::vector<ManiaNote> one = {{0, 1000, -1}};
     CHECK(osuStarRating(one, 4) == 0.0 && quaverDifficulty(one, 4) == 0.0);
@@ -1304,31 +1348,34 @@ void testLibrary() {
 // 鍵數篩選器（4K–7K bitmask）：範圍檢查、切換、最後一種不可關
 void testKeyFilter() {
     std::printf("key filter\n");
-    CHECK(keyFilterAllows(kKeyFilterAll, 4));
-    CHECK(keyFilterAllows(kKeyFilterAll, 5));
-    CHECK(keyFilterAllows(kKeyFilterAll, 6));
-    CHECK(keyFilterAllows(kKeyFilterAll, 7));
-    CHECK(!keyFilterAllows(kKeyFilterAll, 3));   // 支援範圍外
-    CHECK(!keyFilterAllows(kKeyFilterAll, 8));
+    CHECK(keyFilterAllows(kKeyFilterAll, 1) && keyFilterAllows(kKeyFilterAll, 10));
+    CHECK(!keyFilterAllows(kKeyFilterAll, 0) && !keyFilterAllows(kKeyFilterAll, 11));
 
     int m = toggleKeyFilter(kKeyFilterAll, 5);   // 關 5K
-    CHECK(!keyFilterAllows(m, 5));
-    CHECK(keyFilterAllows(m, 4) && keyFilterAllows(m, 6) && keyFilterAllows(m, 7));
-    m = toggleKeyFilter(m, 5);                   // 再開 5K
-    CHECK(keyFilterAllows(m, 5));
+    CHECK(!keyFilterAllows(m, 5) && keyFilterAllows(m, 4) && keyFilterAllows(m, 6));
+    CHECK(toggleKeyFilter(m, 5) == kKeyFilterAll);
+    CHECK(toggleKeyFilter(kKeyFilterAll, 11) == kKeyFilterAll);  // 範圍外忽略
 
-    m = toggleKeyFilter(toggleKeyFilter(toggleKeyFilter(kKeyFilterAll, 4), 5), 6);
-    CHECK(m == (1 << 7));                        // 只剩 7K
-    CHECK(toggleKeyFilter(m, 7) == m);           // 唯一亮著的關不掉（避免篩空）
-    CHECK(toggleKeyFilter(kKeyFilterAll, 2) == kKeyFilterAll);  // 範圍外忽略
+    // 譜庫只有 4K 與 7K：其他鍵數不能切換，最後一種不能關（避免篩空）
+    const int present = 1 << 4 | 1 << 7;
+    CHECK(toggleKeyFilter(kKeyFilterAll, 5, present) == kKeyFilterAll);
+    m = toggleKeyFilter(kKeyFilterAll, 4, present);
+    CHECK(!keyFilterAllows(m, 4) && keyFilterAllows(m, 7));
+    CHECK(toggleKeyFilter(m, 7, present) == m);
 
-    // 各鍵數預設鍵位表長度正確（支援範圍外回空）
+    // 各鍵數預設鍵位表長度正確、不重複（支援範圍外回空）；存檔後讀回相同
     Settings s;
-    CHECK(s.laneKeys(4).size() == 4 && s.laneKeys(4)[0] == s.keys4[0]);
-    CHECK(s.laneKeys(5).size() == 5 && s.laneKeys(5)[2] == s.keys5[2]);
-    CHECK(s.laneKeys(6).size() == 6 && s.laneKeys(6)[0] == s.keys6[0]);
-    CHECK(s.laneKeys(7).size() == 7 && s.laneKeys(7)[3] == s.keys[3]);
-    CHECK(s.laneKeys(3).empty() && s.laneKeys(8).empty());
+    for (int k = kMinKeys; k <= kMaxKeys; ++k) {
+        const auto keys = s.laneKeys(k);
+        CHECK(static_cast<int>(keys.size()) == k);
+        CHECK(static_cast<int>(std::set<int>(keys.begin(), keys.end()).size()) == k);
+    }
+    CHECK(s.laneKeys(0).empty() && s.laneKeys(11).empty());
+    s.keys[7][0] = 'Q';
+    s.keys[10][9] = 'P';
+    const fs::path f = fs::temp_directory_path() / "overkey_test" / "keys.cfg";
+    saveSettings(s, f);
+    CHECK(loadSettings(f).keys == s.keys);
 }
 
 // 選單快取 round-trip：sel/sort 行寫出後重載要讀得回；path 含 tab 也要存活
@@ -1384,6 +1431,7 @@ int main() {
     fs::remove_all(fs::temp_directory_path() / "overkey_test", ec);  // 前次中斷的殘留
 
     testMapParsing();
+    testOldOsuOffset();
     testQuaParsing();
     testHitSounds();
     testJudgmentTiers();

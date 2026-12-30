@@ -9,6 +9,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "map.h"
+
 // 成績可比較的範圍：只有倍率與計分規則都相同的成績才互相比較
 struct ScoreGroup {
     double rate = 1.0;
@@ -35,7 +37,7 @@ struct ScoreRecord {
     std::int64_t playedAt = 0; // unix 秒；0 = 舊紀錄無此資料
     ScoreGroup group;
     int keyCount = 0;          // 0 = 舊紀錄無此資料
-    std::array<LaneStats, 7> lanes{};
+    std::array<LaneStats, kMaxKeys> lanes{};
     std::string replay;        // 重播檔名（replays/ 內）；空 = 沒有
     std::string mods;          // 不影響計分的 mod 標籤（僅供顯示）
 

@@ -36,7 +36,7 @@ void writeCsv(std::ostream& out, const std::array<int, N>& v) {
 }
 
 // 每軌 units:points:errSamples:errSum，以逗號分隔
-void parseLanes(const std::string& s, std::array<LaneStats, 7>& out) {
+void parseLanes(const std::string& s, std::array<LaneStats, kMaxKeys>& out) {
     std::istringstream ss(s);
     for (LaneStats& l : out) {
         char c = 0;

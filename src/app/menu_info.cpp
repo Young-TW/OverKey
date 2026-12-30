@@ -17,7 +17,7 @@ MenuInfo loadMenuInfo(const fs::path& path, const Mods& mods, bool scrollVelocit
     mi.positions = NotePositions{mi.notes, mi.scroll};
     const ScoreGroup group = mods.scoreGroup();
     const Beatmap rated = applyRules(map, group);
-    mi.quaverDiff = quaverDifficulty(rated.notes, rated.keyCount, group.rate);
+    mi.quaverDiff = quaverDifficulty(rated, group.rate);
     mi.osuStar = osuStarRating(rated.notes, rated.keyCount, group.rate);
     return mi;
 }

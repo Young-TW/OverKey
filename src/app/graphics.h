@@ -54,7 +54,7 @@ private:
 std::string buildKittyCover(const fs::path& path, int col, int row, int boxCols, int boxRowsMax,
                             int& outCols, int& outRows, int& outLeft);
 
-// 譜面背景圖的 kitty image id（避開軌道圓形佔用的 1-7）
+// 譜面背景圖的 kitty image id（避開軌道圓形佔用的 1-10）
 inline constexpr int kBgImageId = 200;
 
 // 傳輸譜面背景圖：解碼 → 縮小 → 調暗 → PNG → base64 → 只傳輸不顯示（a=t），

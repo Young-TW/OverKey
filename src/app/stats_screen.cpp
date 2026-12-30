@@ -34,7 +34,7 @@ public:
         const auto [cached, added] = cache_.try_emplace(r.mapHash + " " + label);
         if (added) {
             const Beatmap map = applyRules(loadBeatmap(e.path), r.group);
-            cached->second = {quaverDifficulty(map.notes, map.keyCount, r.group.rate),
+            cached->second = {quaverDifficulty(map, r.group.rate),
                               osuStarRating(map.notes, map.keyCount, r.group.rate)};
         }
         return cached->second;
@@ -84,7 +84,7 @@ void drawStats(PixelCanvas& canvas, const PlayerStats& s,
     canvas.putText(2, y++, "LANE ACCURACY  (mean error in ms, + = late)", kGold);
     int x = 2;
     bool anyLane = false;
-    for (int k = 4; k <= 7; ++k) {
+    for (int k = kMinKeys; k <= kMaxKeys; ++k) {
         const auto& lanes = s.lanes[static_cast<std::size_t>(k)];
         const int width = k * 6 + 4;
         if (std::all_of(lanes.begin(), lanes.end(), [](const auto& l) { return l.notes == 0; }))

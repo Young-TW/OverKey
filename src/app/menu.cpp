@@ -44,6 +44,12 @@ struct CoverResult {
     int termCols = 0, termRows = 0;  // 版面計算當時的終端尺寸
 };
 
+int presentKeyCounts(const std::vector<Entry>& entries) {
+    int mask = 0;
+    for (const Entry& e : entries) mask |= 1 << e.keyCount;
+    return mask;
+}
+
 }  // namespace
 
 int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
@@ -181,9 +187,9 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (e.code == 9) return leave(kMenuSettings);  // Tab
             if (e.code == 'm') return leave(kMenuMods);
             if (e.code == 't') return leave(kMenuStats);
-            if (e.code >= '0' + kKeyFilterMin && e.code <= '0' + kKeyFilterMax) {
-                // 數字鍵 4–7 切換鍵數篩選（至少保留一種）
-                view.keyFilter = toggleKeyFilter(view.keyFilter, e.code - '0');
+            if (e.code >= '0' && e.code <= '9') {  // 數字鍵切換鍵數篩選，0 = 10K
+                view.keyFilter = toggleKeyFilter(
+                    view.keyFilter, e.code == '0' ? 10 : e.code - '0', presentKeyCounts(entries));
                 list.markDirty();
                 continue;
             }
@@ -373,14 +379,15 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                            term.cols() - 3),
                        kGray);
         {  // 鍵數篩選指示（右側）：亮金＝顯示、灰＝隱藏
-            int x = term.cols() - 2 - (kKeyFilterMax - kKeyFilterMin + 1) * 3;
-            canvas.putText(x - 6, 3, "keys:", kGray);
-            for (int k = kKeyFilterMin; k <= kKeyFilterMax; ++k) {
-                char kb[4];
-                std::snprintf(kb, sizeof(kb), "%dK ", k);
-                canvas.putText(x, 3, kb, keyFilterAllows(view.keyFilter, k) ? kGold : kGray);
-                x += 3;
+            const int present = presentKeyCounts(entries);
+            int x = term.cols() - 2;
+            for (int k = kKeyFilterMax; k >= kKeyFilterMin; --k) {  // 只列出譜庫裡有的鍵數
+                if ((present & (1 << k)) == 0) continue;
+                const std::string chip = std::to_string(k) + "K ";
+                x -= (int)chip.size();
+                canvas.putText(x, 3, chip, keyFilterAllows(view.keyFilter, k) ? kGold : kGray);
             }
+            canvas.putText(x - 6, 3, "keys:", kGray);
         }
         char cbuf[24] = "";  // 計數器（接在狀態列後）
         if (!list.empty())
@@ -411,7 +418,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (list.empty()) {
             canvas.putText(2, 4,
                            view.favoritesOnly ? "no favorites here - F shows all maps"
-                           : list.query.empty() ? "no mania 4K-7K maps found" : "no match",
+                           : list.query.empty() ? "no mania maps found" : "no match",
                            judgeRgb(Judgment::Miss));
         } else {
             list.draw(canvas);

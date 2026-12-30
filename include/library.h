@@ -60,16 +60,17 @@ bool sortRowLess(SortKey k, bool asc, const SortRow& a, const SortRow& b);
 // now 為目前的 unix 秒，僅 Recent 使用。
 std::string groupName(SortKey k, const SortRow& row, std::int64_t now = 0);
 
-// ---- 鍵數篩選器（4K–7K 各一個開關，bitmask；選單用）----
+// ---- 鍵數篩選器（每種鍵數一個開關，bitmask；選單用）----
 // bit k 代表 kK 顯示與否；kKeyFilterMin..kKeyFilterMax 以外不屬支援範圍。
-inline constexpr int kKeyFilterMin = 4;
-inline constexpr int kKeyFilterMax = 7;
+inline constexpr int kKeyFilterMin = kMinKeys;
+inline constexpr int kKeyFilterMax = kMaxKeys;
 inline constexpr int kKeyFilterAll =  // 預設全開＝不篩
     ((1 << (kKeyFilterMax - kKeyFilterMin + 1)) - 1) << kKeyFilterMin;
 
 // 譜面鍵數是否通過篩選（支援範圍外恆 false）
 bool keyFilterAllows(int mask, int keyCount);
-// 切換單一鍵數的顯示；為避免清單被篩空，唯一仍開著的鍵數不可關（回傳原 mask）
-int toggleKeyFilter(int mask, int keyCount);
+// 切換單一鍵數的顯示。present 為譜庫中存在的鍵數（bitmask）：不存在的不可切換，
+// 為避免清單被篩空，唯一仍開著的也不可關（皆回傳原 mask）
+int toggleKeyFilter(int mask, int keyCount, int present = kKeyFilterAll);
 
 #endif

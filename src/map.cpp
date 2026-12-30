@@ -5,6 +5,7 @@
 #include <string>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <system_error>
 
@@ -18,6 +19,15 @@ std::string trim(const std::string& s) {
     if (begin == std::string::npos) return "";
     const auto end = s.find_last_not_of(" \t\r\n");
     return s.substr(begin, end - begin + 1);
+}
+
+// v4 以前的 .osu 所有時間都晚 24ms（同官方 EARLY_VERSION_TIMING_OFFSET）。
+// line 為檔頭 "osu file format vN"
+int osuTimeOffset(const std::string& line) {
+    const std::string prefix = "osu file format v";
+    const auto at = line.find(prefix);  // 前面可能有 BOM
+    if (at == std::string::npos) return 0;
+    return std::atoi(line.c_str() + at + prefix.size()) < 5 ? 24 : 0;
 }
 
 // 取 "Key: Value" 形式的值
@@ -82,10 +92,10 @@ void sortScrollData(Beatmap& map) {
 }
 
 // osu [TimingPoints]：time,beatLength,meter,sampleSet,index,volume,uninherited,effects
-void parseOsuTimingPoint(const std::string& line, Beatmap& map) {
+void parseOsuTimingPoint(const std::string& line, int offset, Beatmap& map) {
     const auto comma = line.find(',');
     if (comma == std::string::npos) return;
-    const double time = toDouble(line.substr(0, comma), 0.0);
+    const double time = toDouble(line.substr(0, comma), 0.0) + offset;
     const double beat = toDouble(line.substr(comma + 1), 0.0);
     if (beat < 0.0) map.scrollPoints.push_back({time, std::clamp(-100.0 / beat, 0.01, 10.0)});
     else if (beat > 0.0) map.timingPoints.push_back({time, std::clamp(beat, 6.0, 60000.0)});
@@ -215,7 +225,7 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
     bool inSamples = false;
     auto flush = [&] {
         if (active && lane >= 1 && !mine) {
-            const int k = keyCount > 0 ? keyCount : 4;
+            const int k = (keyCount > 0 ? keyCount : 4) + (map.hasScratch ? 1 : 0);
             NoteSound sound;
             sound.additions = additions;
             std::vector<KeySound> group;
@@ -247,7 +257,7 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
             if (t.rfind("AudioFile:", 0) == 0) map.audioFilename = stripQuotes(keyValue(t));
             else if (t.rfind("Title:", 0) == 0) map.title = stripQuotes(keyValue(t));
             else if (t.rfind("Mode:", 0) == 0) keyCount = quaKeyCount(keyValue(t));
-            else if (isScratchLine(t)) ++keyCount;
+            else if (isScratchLine(t)) map.hasScratch = true;
             scroll.topKey(t);
             inSamples = t.rfind("CustomAudioSamples:", 0) == 0;
             inHit = (t.rfind("HitObjects:", 0) == 0);
@@ -294,7 +304,7 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
     flush();
     scroll.flush();
     sortScrollData(map);
-    if (keyCount > 0) map.keyCount = keyCount;
+    if (keyCount > 0) map.keyCount = keyCount + (map.hasScratch ? 1 : 0);
     return map;
 }
 
@@ -399,12 +409,14 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
     std::string section;  // 目前所在的 [Section]
     int keyCount = 0;
     int defaultSet = 1;   // [General] SampleSet
+    int offset = 0;
     std::vector<SamplePoint> samplePoints;
     std::vector<std::pair<int, std::string>> hitSamples;  // 各音符的附加音效與 hitSample
 
     while (std::getline(file, line)) {
         const std::string trimmed = trim(line);
         if (trimmed.empty()) continue;
+        if (section.empty()) offset += osuTimeOffset(trimmed);
 
         // 切換區段
         if (trimmed.front() == '[' && trimmed.back() == ']') {
@@ -432,10 +444,10 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
                 }
             }
         } else if (section == "[TimingPoints]") {
-            parseOsuTimingPoint(trimmed, map);
+            parseOsuTimingPoint(trimmed, offset, map);
             if (const auto f = split(trimmed, ','); f.size() >= 6)
                 samplePoints.push_back(
-                    {toDouble(f[0], 0.0), toInt(f[3], 0), toInt(f[4], 0), toInt(f[5], 100)});
+                    {toDouble(f[0], 0.0) + offset, toInt(f[3], 0), toInt(f[4], 0), toInt(f[5], 100)});
         } else if (section == "[HitObjects]") {
             std::stringstream ss(trimmed);
             std::string token;
@@ -446,7 +458,7 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
             if (tokens.size() < 5) continue;  // 確保資料完整
 
             const int x = std::stoi(tokens[0]);
-            const int time = std::stoi(tokens[2]);
+            const int time = std::stoi(tokens[2]) + offset;
             const int type = std::stoi(tokens[3]);
             int endTime = -1;  // 預設為普通 Note
 
@@ -454,7 +466,7 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
             std::string hitSample = tokens.size() > 5 ? tokens[5] : "";
             if ((type & 128) && tokens.size() > 5) {
                 const auto colon = hitSample.find(':');
-                endTime = std::stoi(hitSample.substr(0, colon));
+                endTime = std::stoi(hitSample.substr(0, colon)) + offset;
                 hitSample = colon == std::string::npos ? "" : hitSample.substr(colon + 1);
             }
 
@@ -496,10 +508,12 @@ BeatmapInfo loadBeatmapInfo(const std::filesystem::path& filename) {
     if (!file.is_open()) return info;
 
     std::string line;
+    int offset = 0;
     std::string section;
     while (std::getline(file, line)) {
         const std::string trimmed = trim(line);
         if (trimmed.empty()) continue;
+        if (section.empty()) offset += osuTimeOffset(trimmed);
         if (trimmed.front() == '[' && trimmed.back() == ']') {
             section = trimmed;
             continue;
@@ -516,6 +530,7 @@ BeatmapInfo loadBeatmapInfo(const std::filesystem::path& filename) {
             } else if (trimmed.rfind("PreviewTime", 0) == 0) {
                 try {
                     info.previewTimeMs = std::stoi(keyValue(trimmed));
+                    if (info.previewTimeMs >= 0) info.previewTimeMs += offset;
                 } catch (...) {
                 }
             }
@@ -546,7 +561,7 @@ BeatmapInfo loadBeatmapInfo(const std::filesystem::path& filename) {
             const auto t3 = trimmed.find(',', t2 + 1);
             if (t2 == std::string::npos || t3 == std::string::npos) continue;
             try {
-                const int time = std::stoi(trimmed.substr(t2 + 1, t3 - t2 - 1));
+                const int time = std::stoi(trimmed.substr(t2 + 1, t3 - t2 - 1)) + offset;
                 info.lengthMs = std::max(info.lengthMs, time);
                 ++info.noteCount;
             } catch (...) {

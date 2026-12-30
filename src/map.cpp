@@ -89,6 +89,7 @@ void sortScrollData(Beatmap& map) {
     const auto byTime = [](const auto& a, const auto& b) { return a.time < b.time; };
     std::stable_sort(map.timingPoints.begin(), map.timingPoints.end(), byTime);
     std::stable_sort(map.scrollPoints.begin(), map.scrollPoints.end(), byTime);
+    std::stable_sort(map.scrollFactors.begin(), map.scrollFactors.end(), byTime);
 }
 
 // osu [TimingPoints]：time,beatLength,meter,sampleSet,index,volume,uninherited,effects
@@ -160,24 +161,27 @@ int listIndent(const std::string& raw) {
     return at != std::string::npos && raw[at] == '-' ? static_cast<int>(at) : -1;
 }
 
-// Quaver 的 TimingPoints / SliderVelocities 清單（只在頂層；TimingGroups 內的不支援）。
+// Quaver 的 TimingPoints、SliderVelocities、ScrollSpeedFactors 與 TimingGroups。
 // Quaver 省略值為 0 的欄位，因此預設皆為 0。
 class QuaScrollParser {
 public:
-    explicit QuaScrollParser(Beatmap& map) : map_(map) {}
+    explicit QuaScrollParser(Beatmap& map) : map_(map) { map_.initialScroll = 0.0; }
 
     void topKey(const std::string& t) {
         flush();
-        section_ = t.rfind("TimingPoints:", 0) == 0       ? Section::Timing
-                   : t.rfind("SliderVelocities:", 0) == 0 ? Section::Scroll
-                                                          : Section::Other;
+        inTiming_ = t.rfind("TimingPoints:", 0) == 0;
+        inGroups_ = t.rfind("TimingGroups:", 0) == 0;
+        target_ = t.rfind("SliderVelocities:", 0) == 0     ? &map_.scrollPoints
+                  : t.rfind("ScrollSpeedFactors:", 0) == 0 ? &map_.scrollFactors
+                                                           : nullptr;
         if (t.rfind("BPMDoesNotAffectScrollVelocity:", 0) == 0)
             map_.bpmAffectsScroll = keyValue(t) != "true";
         else if (t.rfind("InitialScrollVelocity:", 0) == 0)
-            map_.initialScroll = toDouble(keyValue(t), 1.0);
+            map_.initialScroll = toDouble(keyValue(t), 0.0);
     }
     void line(std::string t) {
-        if (section_ == Section::Other) return;
+        if (inGroups_ && groupKey(t)) return;
+        if (!inTiming_ && target_ == nullptr) return;
         if (t.rfind("- ", 0) == 0 || t == "-") {
             flush();
             active_ = true;
@@ -187,18 +191,60 @@ public:
         else if (t.rfind("Bpm:", 0) == 0 || t.rfind("Multiplier:", 0) == 0)
             value_ = toDouble(keyValue(t), 0.0);
     }
+    // 音符以名稱指定群組，但群組定義在音符之後：全部讀完才對應
+    void finish(const std::vector<std::string>& noteGroups) {
+        flush();
+        for (std::size_t i = 0; i < noteGroups.size(); ++i) {
+            const auto it = std::find(names_.begin(), names_.end(), noteGroups[i]);
+            if (!noteGroups[i].empty() && it != names_.end())
+                map_.notes[i].scrollGroup = static_cast<int>(it - names_.begin()) + 1;
+        }
+    }
+
+private:
+    // TimingGroups 內的群組名稱與屬性；清單項目回傳 false
+    bool groupKey(const std::string& t) {
+        if (t.front() == '-') return false;
+        const auto tag = t.rfind(": !ScrollGroup");
+        if (tag != std::string::npos) {
+            flush();
+            target_ = nullptr;
+            const std::string name = stripQuotes(t.substr(0, tag));
+            if (name == "$Global") {
+                group_ = &map_.globalScroll;
+            } else {
+                names_.push_back(name);
+                map_.scrollGroups.emplace_back();
+                group_ = &map_.scrollGroups.back();
+            }
+            return true;
+        }
+        if (group_ == nullptr) return true;
+        const bool velocities = t.rfind("ScrollVelocities:", 0) == 0;
+        if (velocities || t.rfind("ScrollSpeedFactors:", 0) == 0) {
+            flush();
+            target_ = velocities ? &group_->velocities : &group_->factors;
+            return true;
+        }
+        if (t.rfind("InitialScrollVelocity:", 0) == 0) {
+            group_->initialSpeed = toDouble(keyValue(t), 0.0);
+            return true;
+        }
+        return false;
+    }
     void flush() {
-        if (active_ && section_ == Section::Scroll) map_.scrollPoints.push_back({time_, value_});
-        if (active_ && section_ == Section::Timing && value_ > 0.0)
+        if (active_ && target_ != nullptr) target_->push_back({time_, value_});
+        if (active_ && inTiming_ && value_ > 0.0)
             map_.timingPoints.push_back({time_, 60000.0 / value_});
         active_ = false;
         time_ = value_ = 0.0;
     }
 
-private:
-    enum class Section { Other, Timing, Scroll };
     Beatmap& map_;
-    Section section_ = Section::Other;
+    bool inTiming_ = false, inGroups_ = false;
+    std::vector<ScrollPoint>* target_ = nullptr;
+    ScrollGroup* group_ = nullptr;
+    std::vector<std::string> names_;
     bool active_ = false;
     double time_ = 0.0, value_ = 0.0;
 };
@@ -222,22 +268,26 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
     int objectIndent = -1;  // 音符清單的縮排；更深的清單是音符內的 KeySounds
     std::vector<std::pair<int, int>> keys;  // 目前音符的 KeySounds：取樣編號（1 起算）、音量
     std::vector<std::string> samples;       // CustomAudioSamples 的檔名
+    std::string group;                      // 目前音符的 TimingGroup
+    std::vector<std::string> noteGroups;    // 與 map.notes 同順序
     bool inSamples = false;
     auto flush = [&] {
         if (active && lane >= 1 && !mine) {
             const int k = (keyCount > 0 ? keyCount : 4) + (map.hasScratch ? 1 : 0);
             NoteSound sound;
             sound.additions = additions;
-            std::vector<KeySound> group;
+            std::vector<KeySound> chord;
             for (const auto& [sample, volume] : keys)
                 if (sample >= 1 && sample <= static_cast<int>(samples.size()))
-                    group.push_back({samples[static_cast<std::size_t>(sample - 1)], volume});
-            if (!group.empty()) {
+                    chord.push_back({samples[static_cast<std::size_t>(sample - 1)], volume});
+            if (!chord.empty()) {
                 sound.keySounds = static_cast<int>(map.keySounds.size());
-                map.keySounds.push_back(std::move(group));
+                map.keySounds.push_back(std::move(chord));
             }
             map.notes.push_back({std::clamp(lane - 1, 0, k - 1), start, end, sound});
+            noteGroups.push_back(group);
         }
+        group.clear();
         additions = 0;
         keys.clear();
         active = false;
@@ -289,12 +339,15 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
             try { start = std::stoi(keyValue(t)); } catch (...) {}
         } else if (t.rfind("Lane:", 0) == 0) {
             try { lane = std::stoi(keyValue(t)); } catch (...) {}
+        } else if (t.rfind("TimingGroup:", 0) == 0) {
+            group = stripQuotes(keyValue(t));
         } else if (t.rfind("HitSound:", 0) == 0) {
             additions = quaAdditions(keyValue(t));
         } else if (t.rfind("Sample:", 0) == 0 && !keys.empty()) {
             keys.back().first = toInt(keyValue(t), 0);
         } else if (t.rfind("Volume:", 0) == 0 && !keys.empty()) {
-            keys.back().second = std::clamp(toInt(keyValue(t), 100), 0, 100);
+            const int volume = toInt(keyValue(t), 0);
+            keys.back().second = volume > 0 ? std::min(volume, 100) : 100;  // 0 = 未指定
         } else if (t.rfind("EndTime:", 0) == 0) {
             try { end = std::stoi(keyValue(t)); } catch (...) {}
         } else if (isMineLine(t)) {
@@ -302,7 +355,7 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
         }
     }
     flush();
-    scroll.flush();
+    scroll.finish(noteGroups);
     sortScrollData(map);
     if (keyCount > 0) map.keyCount = keyCount + (map.hasScratch ? 1 : 0);
     return map;

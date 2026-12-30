@@ -196,7 +196,7 @@ void MapPreview::draw(PixelCanvas& canvas, const Target& target, const Settings&
     if (combo > 0)
         drawBigDigits(canvas, combo, originCol + playCells / 2, judgePxY / 2, kComboDim);
 
-    const double scrollNow = info->scroll.at(time_);
+    info->scroll.viewAt(time_, views_);
     const NoteRenderer renderer{canvas,   sprites_,   placements_, originCol, laneCells,
                                 keyCount, judgePxY, settings.noteShape, settings.noteScale,
                                 mods.hidden ? hiddenClipPx(judgePxY) : canvas.pxH()};
@@ -206,8 +206,9 @@ void MapPreview::draw(PixelCanvas& canvas, const Target& target, const Settings&
         const ManiaNote& n = notes[i];
         const int last = (n.endTime > 0) ? n.endTime : n.startTime;
         if (last < time_) continue;
-        const double head = info->positions.head[i] - scrollNow;
-        const double tail = info->positions.tail[i] - scrollNow;
+        const ScrollField::View& view = views_[static_cast<std::size_t>(info->scroll.groupOf(n))];
+        const double head = view.distance(info->positions.head[i]);
+        const double tail = view.distance(info->positions.tail[i]);
         if (std::min(head, tail) > approachMs + enterMs) continue;
         const bool holding = n.endTime > 0 && time_ >= n.startTime;
         renderer.draw(n.column, n.endTime > 0,

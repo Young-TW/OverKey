@@ -31,6 +31,7 @@ struct ManiaNote {
     int startTime;
     int endTime; // 若為長押則有值，否則為 -1
     NoteSound sound{};
+    int scrollGroup = 0;  // 0 = 預設；n = Beatmap::scrollGroups[n - 1]
 };
 
 struct TimingPoint {
@@ -40,6 +41,13 @@ struct TimingPoint {
 struct ScrollPoint {
     double time;
     double multiplier;  // 捲動倍率（SV）；Quaver 可為 0 或負值
+};
+
+// Quaver timing group：一群音符共用的捲動方式
+struct ScrollGroup {
+    double initialSpeed = 0.0;              // 第一個變速點之前的倍率
+    std::vector<ScrollPoint> velocities;    // 捲動速度（不受 BPM 影響）
+    std::vector<ScrollPoint> factors;       // 畫面距離的縮放，時間點之間線性內插
 };
 
 struct Beatmap {
@@ -56,6 +64,9 @@ struct Beatmap {
     std::vector<ScrollPoint> scrollPoints;
     double initialScroll = 1.0;     // 第一個變速點之前的倍率（僅 bpmAffectsScroll=false 時使用）
     bool bpmAffectsScroll = true;
+    std::vector<ScrollPoint> scrollFactors;  // 預設群組的距離縮放，見 ScrollGroup::factors
+    ScrollGroup globalScroll;                // 額外套用到每個群組（只用 velocities 與 factors）
+    std::vector<ScrollGroup> scrollGroups;
 };
 
 // 譜面摘要，供選單顯示（不載入完整音符序列）

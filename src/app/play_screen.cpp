@@ -39,7 +39,7 @@ constexpr double kFlashDur = 0.18;      // 命中閃光漸淡秒數
 // 要打的譜面：原譜（計算難度用）與套用 Mods、裁切練習段落後的譜面
 struct PreparedMap {
     Beatmap original, map;
-    ScrollMap scroll;
+    ScrollField scroll;
     unsigned seed = 0;
 };
 
@@ -51,7 +51,7 @@ PreparedMap prepareMap(const Entry& entry, const Mods& mods, const Settings& set
     p.seed = replay ? replay->seed : std::random_device{}();
     p.map = mods.apply(p.original, p.seed);
     // 變速以整張譜面為準，須在裁切練習段落之前算好
-    if (settings.scrollVelocity) p.scroll = ScrollMap{p.map};
+    if (settings.scrollVelocity) p.scroll = ScrollField{p.map};
     if (practice) p.map = clipToRange(p.map, *practice);
     return p;
 }
@@ -164,6 +164,7 @@ private:
 
     PixelCanvas canvas_;
     std::string out_;
+    std::vector<ScrollField::View> views_;  // 本幀各捲動群組的狀態
     PlacementDiff placements_;
     RoundSprites sprites_;  // 圓形音符 kitty 版（shape==2）
     int bgW_ = 0, bgH_ = 0;
@@ -572,19 +573,23 @@ void PlayScreen::drawNotes(const PlayLayout& l) {
                                 settings_.noteShape,
                                 settings_.noteScale,
                                 mods_.hidden ? hiddenClipPx(l.judgePxY) : canvas_.pxH()};
-    const double now = prepared_.scroll.at(songTimeMs_ + visualOffset_);
-    const double farthest = now + (l.judgePxY + 64) / pxPerMs;  // 畫面上緣外的位置
+    const ScrollField& scroll = prepared_.scroll;
+    scroll.viewAt(songTimeMs_ + visualOffset_, views_);
+    const double farthest = (l.judgePxY + 64) / pxPerMs;  // 畫面上緣外的距離
     for (std::size_t i = session_.firstActive(); i < notes.size(); ++i) {
         const ManiaNote& n = notes[i];
-        if (positions_.head[i] > farthest) {
-            if (prepared_.scroll.monotonic()) break;  // 依時間排序，之後都還在畫面上方
-            if (positions_.tail[i] > farthest) continue;
+        const ScrollField::View& view = views_[static_cast<std::size_t>(scroll.groupOf(n))];
+        const double head = view.distance(positions_.head[i]);
+        const double tail = view.distance(positions_.tail[i]);
+        if (head > farthest) {
+            if (scroll.ordered()) break;  // 依時間排序，之後都還在畫面上方
+            if (tail > farthest) continue;
         }
         if (session_.stateOf(i) == NoteState::Done) continue;
         const bool holding = session_.stateOf(i) == NoteState::Holding;
         renderer.draw(n.column, n.endTime > 0,
-                      holding ? l.judgePxY : l.judgePxY - (positions_.head[i] - now) * pxPerMs,
-                      l.judgePxY - (positions_.tail[i] - now) * pxPerMs, static_cast<int>(i) + 1);
+                      holding ? l.judgePxY : l.judgePxY - head * pxPerMs,
+                      l.judgePxY - tail * pxPerMs, static_cast<int>(i) + 1);
     }
 }
 

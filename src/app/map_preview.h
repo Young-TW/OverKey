@@ -63,6 +63,7 @@ private:
     int bgW_ = 0, bgH_ = 0;     // 已傳輸背景的像素尺寸（放置 source crop 用）
     int bgLoadingFor_ = -1;     // 背景建構中的 entry
     std::future<BgLoad> bgLoad_;
+    std::vector<ScrollField::View> views_;  // 本幀各捲動群組的狀態
     PlacementDiff placements_;
     std::string out_;
 };

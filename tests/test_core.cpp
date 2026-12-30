@@ -739,7 +739,7 @@ void testScroll() {
     CHECK(s.at(-500) == -500 && s.at(1000) == 1000 && s.at(2000) == 2000);
     CHECK(s.at(2500) == 3000 && s.at(3000) == 4000);
     CHECK(s.at(4000) == 4500 && s.at(5000) == 6500);
-    const NotePositions p{bm.notes, s};
+    const NotePositions p{bm.notes, ScrollField{bm}};
     CHECK(p.head[1] == 6500 && p.tail[1] == 6500);
 
     // Quaver：不受 BPM 影響、可倒退；省略的 Multiplier 代表 0（停住）
@@ -758,6 +758,42 @@ void testScroll() {
     const ScrollMap qs{q};
     CHECK(!qs.monotonic());
     CHECK(qs.at(1000) == 500 && qs.at(1500) == 0 && qs.at(2000) == -500 && qs.at(9000) == -500);
+
+    // timing groups（格式同 Quaver.API 的輸出）：群組各自變速並併入 $Global
+    const fs::path groups = dir / "groups.qua";
+    {
+        std::ofstream f(groups, std::ios::trunc);
+        f << "Mode: Keys4\nBPMDoesNotAffectScrollVelocity: true\nInitialScrollVelocity: 1\n"
+          << "TimingPoints:\n- Bpm: 120\nSliderVelocities:\n- StartTime: 1000\n  Multiplier: 2\n"
+          << "ScrollSpeedFactors:\n- Multiplier: 1\n- StartTime: 1000\n  Multiplier: 3\n"
+          << "HitObjects:\n- Lane: 1\n  KeySounds: []\n- StartTime: 700\n  Lane: 2\n"
+          << "  KeySounds: []\n  TimingGroup: Fast one\n- StartTime: 900\n  Lane: 3\n"
+          << "  EndTime: 2000\n  TimingGroup: b\nTimingGroups:\n  $Global: !ScrollGroup\n"
+          << "    ScrollVelocities:\n    - StartTime: 1500\n      Multiplier: 4\n"
+          << "    ScrollSpeedFactors: []\n  Fast one: !ScrollGroup\n    InitialScrollVelocity: 0.5\n"
+          << "    ScrollVelocities:\n    - {}\n    - StartTime: 500\n      Multiplier: -1.5\n"
+          << "    ScrollSpeedFactors:\n    - StartTime: 200\n      Multiplier: 0.5\n"
+          << "    ColorRgb: 1,2,3\n  b: !ScrollGroup\n    InitialScrollVelocity: 1\n"
+          << "    ScrollVelocities: []\n    ScrollSpeedFactors: []\n";
+    }
+    const Beatmap g = loadBeatmap(groups);
+    CHECK(g.notes.size() == 3 && g.scrollGroups.size() == 2);
+    if (g.notes.size() != 3 || g.scrollGroups.size() != 2) return;
+    CHECK(g.notes[0].scrollGroup == 0 && g.notes[1].scrollGroup == 1 && g.notes[2].scrollGroup == 2);
+    CHECK(g.notes[2].endTime == 2000);
+    const ScrollField field{g};
+    CHECK(!field.ordered() && ScrollField{}.ordered() && ScrollField{bm}.ordered());
+    CHECK(field.group(0).at(1500) == 2000 && field.group(0).at(2000) == 4000);  // 1x、2x、全域 4x
+    CHECK(field.group(1).at(-100) == -50 && field.group(1).at(500) == 0);
+    CHECK(field.group(1).at(1500) == -1500 && field.group(1).at(1600) == -1100);
+    CHECK(field.group(2).at(2000) == 1500 + 2000);
+    std::vector<ScrollField::View> views;
+    field.viewAt(500, views);
+    CHECK(views.size() == 3 && views[0].factor == 2.0 && views[1].factor == 0.5 && views[2].factor == 1.0);
+    const NotePositions gp{g.notes, field};
+    CHECK(gp.head[1] == -300 && views[1].distance(gp.head[1]) == -150);
+    CHECK(gp.head[2] == 900 && gp.tail[2] == 3500);
+    CHECK(ScrollField{}.groupOf(g.notes[2]) == 0);  // 關閉變速：全部同一組
 
     // BPM 不變、沒有 SV：視為等速
     Beatmap flat;

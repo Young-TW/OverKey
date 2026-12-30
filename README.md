@@ -33,7 +33,7 @@ and `.qua` formats.
 - **Map hit sounds**: each note plays the samples its map assigns to it, from osu! hit sounds
   and per-note files or Quaver key sounds. Turn it off in the settings for one sound.
 - **Scroll velocity**: follows the map's SV and BPM changes in both formats, including stops
-  and Quaver's reverse scrolling (Quaver timing groups are not supported). Turn it off in
+  and Quaver's reverse scrolling and timing groups. Turn it off in
   the settings for constant speed.
 - **Smooth, constant-velocity scroll clock** (frame-delta driven, audio used only as a
   drift anchor — no judder from the quantized audio position).

@@ -13,7 +13,7 @@
 struct MenuInfo {
     BeatmapInfo info;
     std::vector<ManiaNote> notes;  // 套用 Mods 後的完整音符（F1 預覽用；摘要解析時順便載入）
-    ScrollMap scroll;
+    ScrollField scroll;
     NotePositions positions;
     double quaverDiff = 0.0;
     double osuStar = 0.0;

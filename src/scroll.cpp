@@ -30,11 +30,33 @@ double commonBeatLength(const Beatmap& map) {
 
 }  // namespace
 
+namespace {
+
+// 全域變速點併入群組；同時刻以全域的為準
+std::vector<ScrollPoint> merged(std::vector<ScrollPoint> points,
+                                const std::vector<ScrollPoint>& global) {
+    points.insert(points.end(), global.begin(), global.end());
+    std::stable_sort(points.begin(), points.end(),
+                     [](const ScrollPoint& a, const ScrollPoint& b) { return a.time < b.time; });
+    return points;
+}
+
+double factorAt(const std::vector<ScrollPoint>& factors, double timeMs) {
+    if (factors.empty()) return 1.0;
+    const auto next = std::upper_bound(factors.begin(), factors.end(), timeMs,
+                                       [](double t, const ScrollPoint& p) { return t < p.time; });
+    if (next == factors.begin()) return 1.0;  // 同官方：第一個時間點之前不縮放
+    const ScrollPoint& from = *(next - 1);
+    if (next == factors.end()) return from.multiplier;
+    return from.multiplier + (next->multiplier - from.multiplier) * (timeMs - from.time) /
+                                 (next->time - from.time);
+}
+
+}  // namespace
+
 ScrollMap::ScrollMap(const Beatmap& map) {
-    struct Change {
-        double time, speed;
-    };
-    std::vector<Change> changes;
+    std::vector<ScrollPoint> changes;
+    double initial = map.initialScroll;
     const auto& bpm = map.timingPoints;
     const auto& sv = map.scrollPoints;
     if (map.bpmAffectsScroll && !bpm.empty()) {
@@ -54,19 +76,22 @@ ScrollMap::ScrollMap(const Beatmap& map) {
             }
             changes.push_back({time, multiplier * base / beat});
         }
-        initialSpeed_ = changes.front().speed;
+        initial = changes.front().multiplier;
     } else {
-        initialSpeed_ = map.initialScroll;
-        for (const ScrollPoint& p : sv) changes.push_back({p.time, p.multiplier});
+        changes = sv;
     }
+    *this = ScrollMap{initial, merged(std::move(changes), map.globalScroll.velocities)};
+}
 
+ScrollMap::ScrollMap(double initialSpeed, const std::vector<ScrollPoint>& changes)
+    : initialSpeed_(initialSpeed) {
     double time = 0.0, position = 0.0, speed = initialSpeed_;
     bool constant = std::abs(initialSpeed_ - 1.0) < 1e-6;
     if (initialSpeed_ < 0.0) monotonic_ = false;
-    for (const Change& c : changes) {
+    for (const ScrollPoint& c : changes) {
         position += (c.time - time) * speed;
         time = c.time;
-        speed = c.speed;
+        speed = c.multiplier;
         if (speed < 0.0) monotonic_ = false;
         if (std::abs(speed - 1.0) > 1e-6) constant = false;
         if (!segments_.empty() && segments_.back().time == time) segments_.back().speed = speed;
@@ -86,10 +111,27 @@ double ScrollMap::at(double timeMs) const {
     return s.position + (timeMs - s.time) * s.speed;
 }
 
-NotePositions::NotePositions(const std::vector<ManiaNote>& notes, const ScrollMap& scroll) {
+ScrollField::ScrollField(const Beatmap& map) {
+    groups_.push_back({ScrollMap{map}, merged(map.scrollFactors, map.globalScroll.factors)});
+    for (const ScrollGroup& g : map.scrollGroups)
+        groups_.push_back({ScrollMap{g.initialSpeed, merged(g.velocities, map.globalScroll.velocities)},
+                           merged(g.factors, map.globalScroll.factors)});
+}
+
+void ScrollField::viewAt(double timeMs, std::vector<View>& out) const {
+    out.clear();
+    for (const Group& g : groups_) out.push_back({g.map.at(timeMs), factorAt(g.factors, timeMs)});
+}
+
+bool ScrollField::ordered() const {
+    return groups_.size() == 1 && groups_[0].map.monotonic() && groups_[0].factors.empty();
+}
+
+NotePositions::NotePositions(const std::vector<ManiaNote>& notes, const ScrollField& field) {
     head.reserve(notes.size());
     tail.reserve(notes.size());
     for (const ManiaNote& n : notes) {
+        const ScrollMap& scroll = field.group(n.scrollGroup);
         head.push_back(scroll.at(n.startTime));
         tail.push_back(scroll.at(std::max(n.startTime, n.endTime)));
     }

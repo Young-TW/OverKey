@@ -13,7 +13,7 @@ MenuInfo loadMenuInfo(const fs::path& path, const Mods& mods, bool scrollVelocit
     mi.info = loadBeatmapInfo(path);
     const Beatmap map = loadBeatmap(path);
     mi.notes = mods.apply(map, std::random_device{}()).notes;
-    if (scrollVelocity) mi.scroll = ScrollMap{map};
+    if (scrollVelocity) mi.scroll = ScrollField{map};
     mi.positions = NotePositions{mi.notes, mi.scroll};
     const ScoreGroup group = mods.scoreGroup();
     const Beatmap rated = applyRules(map, group);

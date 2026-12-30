@@ -67,6 +67,8 @@ public:
 
     // ---- 查詢（供前端渲染 / 結算）----
     const std::vector<ManiaNote>& notes() const { return notes_; }
+    // notes() 依 startTime 排序；此 index 之前的音符皆已 Done，逐幀掃描可由此開始
+    std::size_t firstActive() const { return firstActive_; }
     NoteState stateOf(std::size_t i) const { return state_[i]; }
     int score() const { return score_; }
     int combo() const { return combo_; }
@@ -89,6 +91,7 @@ private:
 
     std::vector<ManiaNote> notes_;
     std::vector<NoteState> state_;
+    std::size_t firstActive_ = 0;
     std::array<int, kCols> holding_;  // 各軌道正在按住的長押 index，-1 = 無
     std::vector<HitEvent> events_;
 

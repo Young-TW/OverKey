@@ -59,6 +59,9 @@ void SongClock::tick(double frameDeltaMs, double audioPosMs) {
 
 PlaySession::PlaySession(std::vector<ManiaNote> notes)
     : notes_(std::move(notes)), state_(notes_.size(), NoteState::Idle) {
+    std::stable_sort(notes_.begin(), notes_.end(), [](const ManiaNote& a, const ManiaNote& b) {
+        return a.startTime < b.startTime;
+    });
     holding_.fill(-1);
     for (const ManiaNote& n : notes_) {
         const int last = (n.endTime > 0) ? n.endTime : n.startTime;
@@ -73,7 +76,8 @@ void PlaySession::press(int lane, double songTimeMs) {
     // 找該軌道中最接近現在、落在判定視窗內、尚未判定的音符頭
     int best = -1;
     double bestAbs = kHitWindowMs + 1.0;
-    for (std::size_t i = 0; i < notes_.size(); ++i) {
+    for (std::size_t i = firstActive_; i < notes_.size(); ++i) {
+        if (notes_[i].startTime > songTimeMs + kHitWindowMs) break;
         if (state_[i] != NoteState::Idle || notes_[i].column != lane) continue;
         const double d = std::abs(notes_[i].startTime - songTimeMs);
         if (d <= kHitWindowMs && d < bestAbs) {
@@ -118,8 +122,9 @@ void PlaySession::release(int lane, double songTimeMs) {
 }
 
 void PlaySession::advance(double songTimeMs) {
-    for (std::size_t i = 0; i < notes_.size(); ++i) {
+    for (std::size_t i = firstActive_; i < notes_.size(); ++i) {
         const ManiaNote& n = notes_[i];
+        if (n.startTime > songTimeMs + kHitWindowMs) break;
         switch (state_[i]) {
             case NoteState::Idle:
                 // 頭部通過最大視窗仍未按 → Miss（長押則頭尾都算漏）
@@ -142,6 +147,8 @@ void PlaySession::advance(double songTimeMs) {
                 break;
         }
     }
+    while (firstActive_ < notes_.size() && state_[firstActive_] == NoteState::Done)
+        ++firstActive_;
 }
 
 std::vector<PlaySession::HitEvent> PlaySession::drainEvents() {

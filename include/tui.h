@@ -45,6 +45,9 @@ public:
 
     std::vector<KeyEvent> poll();  // 讀取並解析目前可得的輸入
     void write(const std::string& s);  // 排入背景 writer，立即返回（不阻塞主迴圈）
+    // 先前的輸出是否都已交給終端機。畫新幀前先檢查，否則終端機跟不上時
+    // 舊幀會無限堆積，畫面越來越落後輸入與音樂。
+    bool ready();
 
     int rows() const { return rows_; }
     int cols() const { return cols_; }
@@ -62,6 +65,7 @@ private:
     std::mutex mtx_;
     std::condition_variable cv_;
     std::string outq_;  // 待寫入的輸出佇列
+    bool writing_ = false;  // writer 正在寫出一批資料
     bool stop_ = false;
 };
 
@@ -93,7 +97,9 @@ public:
     void forceRedraw();  // 下一次 flush 全部重畫
     void invalidate(int cx0, int cy0, int cx1, int cy1);  // 只讓某區下次 flush 重畫
 
-    void flush(std::string& out);  // 產生 diff 輸出並更新 prev
+    // 產生 diff 輸出並更新 prev；extra（kitty 圖片操作）併入同一個同步區塊。
+    // 畫面沒有變化且無 extra 時 out 為空。
+    void flush(std::string& out, const std::string& extra = {});
 
 private:
     struct Cell {

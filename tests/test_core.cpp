@@ -6,6 +6,7 @@
 #include <fstream>
 #include <string>
 
+#include "frame_pacer.h"
 #include "library.h"
 #include "map.h"
 #include "metric_cache.h"
@@ -485,6 +486,44 @@ void testPixelCanvas() {
         CHECK(out.find("48;2;0;0;0") != std::string::npos);
         CHECK(out.find("48;2;70;55;80") == std::string::npos);
     }
+    {  // 畫面沒變就不輸出；extra（kitty 操作）仍要送，且包在同步區塊內
+        PixelCanvas c(8, 2);
+        c.putText(0, 0, "A", Rgb{235, 235, 235});
+        std::string out;
+        c.flush(out);
+        CHECK(!out.empty());
+        c.flush(out);
+        CHECK(out.empty());
+        c.flush(out, "EXTRA");
+        CHECK(out.find("EXTRA") != std::string::npos);
+        CHECK(out.find("EXTRA") < out.find("\x1b[?2026l"));
+    }
+}
+
+void testFramePacer() {
+    std::printf("frame pacer\n");
+    using namespace std::chrono_literals;
+    const FramePacer::Clock::time_point t{1s};
+    CHECK(FramePacer::nextDeadline(t, t, 2ms) == t + 2ms);
+    CHECK(FramePacer::nextDeadline(t, t + 100us, 2ms) == t + 2ms);  // 輕微遲到：維持原節奏
+    CHECK(FramePacer::nextDeadline(t, t + 1900us, 2ms) == t + 3900us);  // 明顯遲到：重新起算
+    CHECK(FramePacer::nextDeadline(t, t + 50ms, 2ms) == t + 52ms);      // 不連發補幀
+}
+
+// 音符依時間排序，且 firstActive() 只越過已結束的音符（長押未完不得越過）
+void testActiveWindow() {
+    std::printf("active note window\n");
+    PlaySession s(std::vector<ManiaNote>{{1, 3000, -1}, {0, 1000, 5000}, {2, 2000, -1}});
+    CHECK(s.notes()[0].startTime == 1000 && s.notes()[2].startTime == 3000);
+    s.press(0, 1000.0);
+    s.press(2, 2000.0);
+    s.advance(2000.0);
+    CHECK(s.firstActive() == 0);  // 長押仍按住
+    s.press(1, 3000.0);
+    CHECK(s.combo() == 3);
+    s.advance(5000.0);
+    CHECK(s.firstActive() == 3);
+    CHECK(s.combo() == 4);
 }
 
 void testLibrary() {
@@ -676,6 +715,8 @@ int main() {
     testScores();
     testStrutil();
     testPixelCanvas();
+    testFramePacer();
+    testActiveWindow();
     testLibrary();
     testKeyFilter();
     testMenuCache();

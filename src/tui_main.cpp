@@ -19,6 +19,7 @@
 
 #include "rl_compat.h"  // raylib 音訊/影像子集（miniaudio + stb），免 OpenGL/X11
 
+#include "frame_pacer.h"
 #include "library.h"
 #include "map.h"
 #include "map_import.h"
@@ -459,20 +460,17 @@ void ingestNewMaps(MapImporter& importer, const fs::path& dir, std::vector<Entry
 }
 
 constexpr auto kFramePeriod = std::chrono::microseconds(1000000 / 500);  // 目標 500fps（螢幕上限）
-constexpr auto kSpinTail = std::chrono::microseconds(500);  // 先睡到死線前 0.5ms，尾段自旋
-
-// 混合睡眠＋自旋等待：先睡到死線前 kSpinTail，再 busy-wait 到準點。
-// 毫秒級幀預算下純 nanosleep 的喚醒抖動可達整個幀，自旋尾段把它消掉。
-void preciseWaitUntil(Clock::time_point deadline) {
-    if (const auto coarse = deadline - kSpinTail; Clock::now() < coarse)
-        std::this_thread::sleep_until(coarse);
-    while (Clock::now() < deadline) std::this_thread::yield();
-}
+constexpr auto kMenuPeriod = std::chrono::milliseconds(8);  // 選單／預覽 125fps
 
 // 常駐背景載入執行緒（建一次重複用；避免 std::async 每次新建 thread 造成切歌抽幀）
 class Loader {
 public:
-    Loader() : worker_([this] { run(); }) {}
+    // lowPriority：可延後的 CPU 工作（難度計算），不與主迴圈搶效能核心
+    explicit Loader(bool lowPriority = false)
+        : worker_([this, lowPriority] {
+              if (lowPriority) lowerThreadPriority();
+              run();
+          }) {}
     ~Loader() {
         {
             std::lock_guard<std::mutex> lk(m_);
@@ -515,39 +513,61 @@ private:
             job();
         }
     }
-    std::thread worker_;
     std::mutex m_;
     std::condition_variable cv_;
     std::queue<std::function<void()>> q_;
     bool stop_ = false;
+    std::thread worker_;  // 最後宣告：啟動時上面的成員須已建構完成
 };
 
-// 重繪率統計：avg / 1% low / 0.1% low（取最差幀時間換算）
+// 重繪率統計：avg / 1% low / 0.1% low（取最差幀時間換算）。
+// 只計實際送往終端機的幀，因終端機跟不上而略過的不算。
 struct FpsMeter {
     static constexpr std::size_t N = 2000;  // 取樣視窗（幀）
-    std::vector<double> s;                   // 幀時間(ms)
-    std::size_t idx = 0;
-    void push(double ms) {
-        if (s.size() < N) s.push_back(ms);
-        else { s[idx] = ms; idx = (idx + 1) % N; }
+    static constexpr auto kStatInterval = std::chrono::milliseconds(500);
+    double avg = 0, low1 = 0, low01 = 0;
+
+    FpsMeter() {
+        s_.reserve(N);
+        worst_.reserve(N);
     }
-    void stats(double& avg, double& low1, double& low01) const {
-        avg = low1 = low01 = 0;
-        if (s.empty()) return;
+    void frame(Clock::time_point now) {
+        if (last_ != Clock::time_point{}) {
+            const double ms = std::chrono::duration<double, std::milli>(now - last_).count();
+            if (s_.size() < N) s_.push_back(ms);
+            else { s_[idx_] = ms; idx_ = (idx_ + 1) % N; }
+        }
+        last_ = now;
+        if (now - statAt_ >= kStatInterval) {
+            statAt_ = now;
+            updateStats();
+        }
+    }
+
+private:
+    void updateStats() {
+        if (s_.empty()) return;
         double sum = 0;
-        for (double v : s) sum += v;
-        avg = 1000.0 / (sum / s.size());
-        std::vector<double> t = s;
-        std::sort(t.begin(), t.end(), [](double a, double b) { return a > b; });  // 最差在前
-        auto worst = [&](double frac) {
-            const std::size_t k = std::max<std::size_t>(1, (std::size_t)(t.size() * frac));
+        for (double v : s_) sum += v;
+        avg = 1000.0 * s_.size() / sum;
+        // 只需最差的 1%，部分排序即可；緩衝重用，統計本身不製造尖刺
+        const std::size_t k1 = std::max<std::size_t>(1, s_.size() / 100);
+        const std::size_t k01 = std::max<std::size_t>(1, s_.size() / 1000);
+        worst_.assign(s_.begin(), s_.end());
+        std::partial_sort(worst_.begin(), worst_.begin() + k1, worst_.end(),
+                          std::greater<double>());
+        auto low = [&](std::size_t k) {
             double a = 0;
-            for (std::size_t i = 0; i < k; ++i) a += t[i];
-            return 1000.0 / (a / k);
+            for (std::size_t i = 0; i < k; ++i) a += worst_[i];
+            return 1000.0 * k / a;
         };
-        low1 = worst(0.01);
-        low01 = worst(0.001);
+        low1 = low(k1);
+        low01 = low(k01);
     }
+    std::vector<double> s_;  // 幀時間(ms)
+    std::vector<double> worst_;
+    std::size_t idx_ = 0;
+    Clock::time_point last_{}, statAt_{};
 };
 
 constexpr int kMenuQuit = -1;
@@ -565,6 +585,28 @@ bool rateModded(float r) { return std::abs(r - 1.0f) > 1e-3f; }
 constexpr const char* kKittyDeleteAll = "\x1b_Ga=d,d=A,q=2\x1b\\";  // 刪除所有 kitty 圖片
 constexpr const char* kKittyClearPlacements =
     "\x1b_Ga=d,d=a,q=2\x1b\\";  // 只刪放置、保留圖片資料
+
+// kitty 圖片放置的 diff：放置會留在畫面上，內容與上一幀相同就不重送。
+class PlacementDiff {
+public:
+    // 回傳本幀要送出的序列（先清舊放置再放新的）；沒有變化則為空
+    const std::string& update(const std::string& cur) {
+        out_.clear();
+        if (cur == shown_ && !stale_) return out_;
+        if (!shown_.empty() || !cur.empty()) {
+            out_ = kKittyClearPlacements;
+            out_ += cur;
+        }
+        shown_ = cur;
+        stale_ = false;
+        return out_;
+    }
+    void invalidate() { stale_ = true; }  // 圖片重傳／終端縮放後，下次強制重放
+
+private:
+    std::string shown_, out_;
+    bool stale_ = false;
+};
 
 // 為每個軌道傳輸一張圓形 PNG（透明底），image id = lane+1；只傳不顯示（a=t）。
 std::string transmitLaneCircles(int keyCount) {
@@ -925,11 +967,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
     auto selChangedAt = Clock::now();
     double previewStart = 0.0;
     int lastSel = selected;
-    auto nextFrame = Clock::now();  // 固定節奏（sleep_until，較 sleep_for 穩定）
     auto prev = Clock::now();
     FpsMeter fps;
-    double fAvg = 0, fLow1 = 0, fLow01 = 0;
-    int fpsTick = 0;
 
     fs::path coverPath;   // 已顯示的封面檔（空＝無）
     int coverRows = 0;    // 封面佔用列數
@@ -952,7 +991,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
     int pvBgW = 0, pvBgH = 0;  // 已傳輸背景的像素尺寸（放置 source crop 用）
     int pvBgLoadingFor = -1;   // 背景建構中的 entry
     std::future<BgLoad> pvBgLoad;
-    bool pvHadKitty = false;   // 上一幀有 kitty 放置（消失時要補清一次）
+    PlacementDiff pvPlacements;
+    std::string imgOut;        // 本幀的 kitty 放置（背景 + 圓形音符）
 
     // 搜尋（/ 進入、Esc 清除）：query 為即時子字串篩選；filtered 存 entries 索引（顯示順序）
     std::string query;
@@ -1011,7 +1051,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
 
     // 背景指標計算（長度／音符／難度排序用）：獨立執行緒避免擋住試聽與摘要載入。
     // 換排序鍵時翻動 stop 旗標讓佇列中的舊任務快速返回；已完成結果照樣可併入快取。
-    Loader metricLoader;
+    Loader metricLoader{true};
     auto metricStop = std::make_shared<std::atomic<bool>>(false);
     struct MetricJob {
         fs::path path;
@@ -1030,20 +1070,19 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         return r;
     };
 
+    const RealtimeScope realtime{kMenuPeriod};
+    FramePacer pacer{kMenuPeriod};
     while (true) {
         const auto frameStart = Clock::now();
         const double frameDtMs =
             std::chrono::duration<double, std::milli>(frameStart - prev).count();
-        fps.push(frameDtMs);
         prev = frameStart;
-        if (++fpsTick >= 20) {
-            fpsTick = 0;
-            fps.stats(fAvg, fLow1, fLow01);
-        }
 
         term.refreshSize();
-        if (canvas.cols() != term.cols() || canvas.rows() != term.rows())
+        if (canvas.cols() != term.cols() || canvas.rows() != term.rows()) {
             canvas.resize(term.cols(), term.rows());
+            pvPlacements.invalidate();
+        }
 
         ingestNewMaps(importer, mapsDir, entries, selected,
                       cache);  // 背景解壓的新譜面即時進清單
@@ -1089,7 +1128,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                     // 清掉背景圖／圓形音符的放置（圖片資料保留，封面之後正常重載）
                     term.write(kKittyClearPlacements);
                     pvCirclesFor = -1;
-                    pvHadKitty = false;
+                    pvPlacements = {};
                     continue;
                 }
                 if (e.code == 'j' || e.code == kKeyDown) { stepSel(1); continue; }
@@ -1134,6 +1173,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 pvLastAudio = -1.0;  // 避免上一首的位置誤判為繞回
                 for (auto& f : pvFlash) f = Clock::time_point{};
                 term.write(kKittyDeleteAll);  // 預覽佔全畫面：封面/背景/軌道圓全部重來
+                pvPlacements = {};
                 coverPath.clear();
                 coverRows = 0;
                 canvas.setReserved(0, 0, -1, -1);
@@ -1383,6 +1423,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 if (previewing && r.entry == selected) {  // 只傳輸（a=t），放置每幀重建
                     if (!r.seq.empty()) {
                         term.write(r.seq);
+                        pvPlacements.invalidate();
                         pvBgW = r.w;
                         pvBgH = r.h;
                     } else {
@@ -1396,10 +1437,15 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 const int kc = std::clamp(info->info.keyCount, 4, 7);
                 if (pvCirclesFor != kc) {
                     term.write(transmitLaneCircles(kc));
+                    pvPlacements.invalidate();
                     pvCirclesFor = kc;
                 }
             }
-            std::string imgOut;  // 本幀的 kitty 操作（背景放置 + 圓形音符）
+            if (!term.ready()) {  // 終端機還沒消化完上一幀：略過繪製
+                pacer.wait();
+                continue;
+            }
+            imgOut.clear();
             canvas.clear();
             // approach 同遊玩：kBaseApproachMs / scrollSpeed，預覽所見節奏＝實機
             drawMapPreview(canvas, entries[selected].label, infoReady ? &*info : nullptr,
@@ -1408,18 +1454,17 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                            (pvBgFor == selected) ? pvBgW : 0, pvBgH, settings.noteShape,
                            settings.noteScale, imgOut);
             pvPrevTime = pvTime;
-            canvas.flush(out);
-            if (!imgOut.empty() || pvHadKitty)
-                out += kKittyClearPlacements;  // 先清掉上一幀的放置（消失後補清一次）
-            out += imgOut;
-            pvHadKitty = !imgOut.empty();
+            canvas.flush(out, pvPlacements.update(imgOut));
             term.write(out);
-            nextFrame += std::chrono::milliseconds(8);  // 與選單同節奏
-            std::this_thread::sleep_until(nextFrame);
-            if (nextFrame < Clock::now()) nextFrame = Clock::now();
+            pacer.wait();
             continue;
         }
 
+        if (!term.ready()) {  // 終端機還沒消化完上一幀：略過繪製
+            pacer.wait();
+            continue;
+        }
+        fps.frame(frameStart);
         canvas.clear();
         canvas.putText(2, 1, "OVERKEY  (TUI)", kGold);
         canvas.putText(2, 2,
@@ -1588,15 +1633,14 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
 
         {  // FPS（右上角）
             char fbuf[48];
-            std::snprintf(fbuf, sizeof(fbuf), "FPS %.0f  1%%%.0f  .1%%%.0f", fAvg, fLow1, fLow01);
+            std::snprintf(fbuf, sizeof(fbuf), "FPS %.0f  1%%%.0f  .1%%%.0f", fps.avg, fps.low1,
+                          fps.low01);
             canvas.putText(term.cols() - (int)std::string(fbuf).size() - 1, 0, fbuf, kGray);
         }
 
         canvas.flush(out);
         term.write(out);
-        nextFrame += std::chrono::milliseconds(8);  // ~125fps 穩定節奏
-        std::this_thread::sleep_until(nextFrame);
-        if (nextFrame < Clock::now()) nextFrame = Clock::now();
+        pacer.wait();
     }
 }
 
@@ -1647,8 +1691,6 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
 
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
-    auto prev = Clock::now();
-    auto nextFrame = prev + kFramePeriod;
     bool playing = true;
     bool paused = false;
     int pauseSel = 0;  // 0 Resume / 1 Retry / 2 Quit
@@ -1659,17 +1701,16 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     std::deque<ErrMark> errMarks;  // 右側垂直命中誤差條的最近命中刻度
 
     FpsMeter fps;
-    double fAvg = 0, fLow1 = 0, fLow01 = 0;
-    int fpsTick = 0;
 
     // HUD 即時 pp / Quaver rating 計數器：QSS 成本毫秒級，丟背景執行緒算（主迴圈只收結果），
     // 否則每 250ms 必掉一個大幀。快照 = 判定計數 + 時間點；音符表直接讀 map.notes
-    // （playSong 全程存活；Loader 解構時 join，保證工作完成才離開作用域）。
+    // （playSong 全程存活；Loader 宣告在共用狀態之後，解構時先 join 才銷毀它們）。
     constexpr auto kLiveInterval = std::chrono::milliseconds(250);
-    Loader liveLoader;
     std::atomic<bool> liveBusy{false};  // 有工作在算就不再投，避免堆積
     std::mutex liveMtx;                 // 保護 liveEst：背景寫入、渲染讀取
     RatingEstimate liveEst;
+    RatingEstimate liveShown;           // 主執行緒的副本，供繪製
+    Loader liveLoader{true};
     auto liveCalcAt = Clock::time_point{};  // epoch → 第一幀立即重算
 
     // 圓形音符 kitty 版（shape==2）：每軌一張圓，開場先傳輸；離開時清除
@@ -1700,6 +1741,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         {
             std::lock_guard lk(liveMtx);   // 清掉上一局的即時估值
             liveEst = RatingEstimate{};
+            liveShown = RatingEstimate{};
         }
         liveCalcAt = Clock::time_point{};  // 讓 HUD 即時計數器下一幀立即重算
         clock = SongClock{kLeadInMs};
@@ -1710,20 +1752,26 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         paused = false;
     };
 
+    PlacementDiff placements;
+    std::string bgPlace;  // 背景放置序列（只隨終端尺寸變）
+    std::string imgOut;   // 本幀要顯示的全部 kitty 放置
+    bool sizeChanged = true;
+
+    const RealtimeScope realtime{kFramePeriod};
+    FramePacer pacer{kFramePeriod};
+    auto prev = Clock::now();  // 載入都完成後才起算，載入時間不得灌進歌曲時鐘
     while (true) {
         const auto frameStart = Clock::now();
         const double dt =
             std::chrono::duration<double, std::milli>(frameStart - prev).count();
         prev = frameStart;
-        fps.push(dt);
-        if (++fpsTick >= 500) {  // 每秒一次即可；stats 要排序取樣窗，高頻呼叫會自造尖刺
-            fpsTick = 0;
-            fps.stats(fAvg, fLow1, fLow01);
-        }
 
         term.refreshSize();
-        if (canvas.cols() != term.cols() || canvas.rows() != term.rows())
+        if (canvas.cols() != term.cols() || canvas.rows() != term.rows()) {
             canvas.resize(term.cols(), term.rows());
+            placements.invalidate();
+            sizeChanged = true;
+        }
 
         // 版面（每幀依終端尺寸計算）。水平單位＝格，垂直單位＝像素(rows*8)
         const int laneCells = std::clamp((term.cols() - 4) / keyCount, 2, 12);
@@ -1734,9 +1782,9 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         const double pxPerMs = judgePxY / approach;
 
         // 背景圖放置：單張圖等比鋪滿全螢幕，再用 source crop 只顯示軌道左右兩側，
-        // 視覺上是一張被軌道遮住的連續圖片（z<0 壓在文字之下；每幀重建以跟隨縮放）
-        std::string bgPlace;
-        if (haveBgImg && bgImgW > 0 && bgImgH > 0) {
+        // 視覺上是一張被軌道遮住的連續圖片（z<0 壓在文字之下；尺寸變動時重建）
+        if (sizeChanged) bgPlace.clear();
+        if (sizeChanged && haveBgImg && bgImgW > 0 && bgImgH > 0) {
             // 格寬:高約 1:2 → 等比 fit 出全螢幕顯示框（同 buildKittyCover 的估算）
             const double aspect = static_cast<double>(bgImgW) / bgImgH;
             int boxW = term.cols(), boxH = (int)std::lround(boxW * 0.5 / aspect);
@@ -1764,6 +1812,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             placeCrop(0, originCol, 1);
             placeCrop(originCol + playCells, term.cols(), 2);
         }
+        sizeChanged = false;
 
         // ---- 輸入 ----
         for (const KeyEvent& e : term.poll()) {
@@ -1857,18 +1906,19 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             songTimeMs = clock.timeMs() + offset;
             if (autoPlay) {  // 自動按下到期音符
                 const auto& notes = session.notes();
-                for (std::size_t i = 0; i < notes.size(); ++i) {
-                    if (session.stateOf(i) != NoteState::Idle) continue;
+                for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
                     const ManiaNote& n = notes[i];
-                    if (songTimeMs >= n.startTime) session.press(n.column, n.startTime);
+                    if (n.startTime > songTimeMs) break;
+                    if (session.stateOf(i) == NoteState::Idle) session.press(n.column, n.startTime);
                 }
             }
             session.advance(songTimeMs);
             if (autoPlay) {  // 自動放開到期長押
                 const auto& notes = session.notes();
-                for (std::size_t i = 0; i < notes.size(); ++i) {
-                    if (session.stateOf(i) != NoteState::Holding) continue;
+                for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
                     const ManiaNote& n = notes[i];
+                    if (n.startTime > songTimeMs) break;
+                    if (session.stateOf(i) != NoteState::Holding) continue;
                     if (songTimeMs >= n.endTime) session.release(n.column, n.endTime);
                 }
             }
@@ -1925,8 +1975,15 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         }
 
         // ---- 渲染 ----
+        // 終端機還沒消化完上一幀就略過繪製（輸入、判定、音訊已照常更新），
+        // 下次直接畫最新狀態，延遲不會累積
+        if (!term.ready()) {
+            pacer.wait();
+            continue;
+        }
+        fps.frame(frameStart);
         canvas.clear();
-        std::string imgOut;  // 本幀圓形音符的 kitty 放置序列
+        imgOut = bgPlace;
         if (playing) {
             // 命中閃光：判定線上方依判定著色、淡出的亮塊（每軌獨立）
             for (int c = 0; c < keyCount; ++c) {
@@ -1947,9 +2004,11 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                               judgePxY / 2, kComboDim);
             // 音符
             const auto& notes = session.notes();
-            for (std::size_t i = 0; i < notes.size(); ++i) {
-                if (session.stateOf(i) == NoteState::Done) continue;
+            const double lastVisibleMs = songTimeMs + (judgePxY + 64) / pxPerMs;
+            for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
                 const ManiaNote& n = notes[i];
+                if (n.startTime > lastVisibleMs) break;  // 依時間排序，之後都還在畫面上方
+                if (session.stateOf(i) == NoteState::Done) continue;
                 const bool holding = session.stateOf(i) == NoteState::Holding;
                 const int cx0 = originCol + n.column * laneCells;
                 const int cx1 = cx0 + laneCells - 1;
@@ -2032,14 +2091,11 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             std::snprintf(buf, sizeof(buf), "ACC %.2f%%", session.accuracy());
             canvas.putText(1, 2, buf, kWhite);
             // 即時 Quaver rating / pp（背景執行緒節流重算，結果快取於 update 區塊）
-            RatingEstimate live;
-            {
-                std::lock_guard lk(liveMtx);
-                live = liveEst;
-            }
-            std::snprintf(buf, sizeof(buf), "QR %.2f", live.quaverRating);
+            // try_lock：背景執行緒優先級低，不能讓主迴圈等它放鎖
+            if (std::unique_lock lk(liveMtx, std::try_to_lock); lk) liveShown = liveEst;
+            std::snprintf(buf, sizeof(buf), "QR %.2f", liveShown.quaverRating);
             canvas.putText(1, 3, buf, kPurple);
-            std::snprintf(buf, sizeof(buf), "PP %.2f", live.osuPP);
+            std::snprintf(buf, sizeof(buf), "PP %.2f", liveShown.osuPP);
             canvas.putText(1, 4, buf, kGold);
             std::snprintf(buf, sizeof(buf), "SPEED %.1fx %.0fms", settings.scrollSpeed,
                           (term.rows() * 8) / pxPerMs);
@@ -2049,7 +2105,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                 canvas.putText(1, 7, buf, kGold);
             }
             if (autoPlay) canvas.putText(1, 8, "AUTO", kGold);
-            std::snprintf(buf, sizeof(buf), "FPS %.0f  1%%%.0f  .1%%%.0f", fAvg, fLow1, fLow01);
+            std::snprintf(buf, sizeof(buf), "FPS %.0f  1%%%.0f  .1%%%.0f", fps.avg, fps.low1,
+                          fps.low01);
             canvas.putText(1, 6, buf, kGray);
             if (session.lastJudgment() != Judgment::None) {
                 const char* jt = judgeName(session.lastJudgment());
@@ -2114,21 +2171,9 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             drawResultScreen(canvas, term.cols(), term.rows(), rd);
         }
 
-        canvas.flush(out);
-        if (settings.noteShape != 2) out += bgPlace;  // shape 2 統一在下方處理放置
+        canvas.flush(out, placements.update(imgOut));
         term.write(out);
-
-        // 圓形音符 kitty 版：先清掉上一幀的放置，再放本幀（背景保留，音符結算後不放）
-        if (settings.noteShape == 2) {
-            term.write(kKittyClearPlacements);
-            term.write(bgPlace);
-            if (playing) term.write(imgOut);
-        }
-
-        // 穩定步調：睡到固定節奏的下一幀（落後則重設，避免雪球）
-        preciseWaitUntil(nextFrame);
-        nextFrame += kFramePeriod;
-        if (nextFrame < Clock::now()) nextFrame = Clock::now() + kFramePeriod;
+        pacer.wait();
     }
 }
 

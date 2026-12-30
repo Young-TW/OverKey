@@ -19,22 +19,42 @@ took real debugging, kept here so they aren't rediscovered.
 - **Synchronized output:** wrap each frame in DEC mode 2026
   (`\e[?2026h` … `\e[?2026l`) so kitty/ghostty present frames atomically (no
   tearing).
-- **Pacing:** hybrid sleep+spin on a fixed cadence (`preciseWaitUntil`), never
-  `sleep_for(delta)` (which accumulates jitter). At ~2 ms frame budgets, a pure
-  `nanosleep` wake-up can be late by a whole frame — sleep until ~0.5 ms before
-  the deadline, then `yield`-spin the rest. Frame target is 500 fps (screen
-  ceiling): beyond the terminal's present rate the extra frames are invisible
-  anyway, and an achievable target gives the scheduler enough slack that the
-  cadence stays steady.
+- **Pacing:** `FramePacer` sleeps until shortly before the deadline, then spins
+  the rest. The spin length adapts to the measured wake-up lateness (50 µs–1 ms).
+  Never `sleep_for(delta)` (accumulates jitter), and never `yield()` in the spin:
+  on a busy machine that gives the core away and misses the deadline. Frame
+  target is 500 fps; a clearly late frame restarts the cadence from now, so it
+  isn't followed by an extra-short one.
+- **Real-time scheduling:** `RealtimeScope` puts the frame loop and the terminal
+  writer in the time-constraint class on macOS, or `SCHED_RR` on Linux. Linux
+  needs an `rtprio` limit (`/etc/security/limits.d`); without it the call fails
+  silently and normal scheduling is used. Difficulty workers run at low priority,
+  so the frame thread only ever `try_lock`s data shared with them.
+- **Backpressure — skip frames, never queue them.** The writer queue used to be
+  unbounded: with a terminal that drained slower than 500 fps produced, the FPS
+  meter still read ~500 while the picture fell *seconds* behind the music. Now a
+  frame is drawn only when `Terminal::ready()` (everything before it is written);
+  input, judgment and audio still run every tick. The FPS meter counts only
+  frames that were sent, so it shows what the terminal can really take.
+- **Send less:** unchanged frames emit nothing, only changed colour components
+  are sent, and kitty placements are re-sent only when they change
+  (`PlacementDiff`), inside the same synchronized update as the text. Call
+  `PlacementDiff::invalidate()` after retransmitting an image: that drops its
+  placements even though the placement string is identical.
+- **Scan only live notes:** `PlaySession` sorts by start time and exposes
+  `firstActive()`, so per-frame loops cost the visible notes, not the whole map.
+- Measured on an M1, 9.4k-note map, 170x50 pty, before → after. Frame loop
+  interval max: 26 → 2.06 ms idle, 23 → 2.00 ms with 8 CPU hogs. Output latency
+  p99 on a 600 KB/s terminal: 8600 → 2 ms.
 - **Keep O(ms) recomputes off the frame thread.** The live pp/QR counter is a
   full QSS re-run (~2 ms on 6k notes); calling it on the main loop cost one
   guaranteed dropped frame every 250 ms. It now runs on a persistent loader
   thread over a tiny snapshot (judgment counts + song time + the immutable note
   list), with a `busy` flag so jobs never pile up. Same lesson as the async
   loaders below: the frame thread should only render.
-- **Make the FPS meter cheap.** Computing avg/1 %/0.1 % lows sorts the whole
-  sample window; doing that every 20 frames made the meter itself a periodic
-  frametime spike. Once per second is plenty.
+- **Make the FPS meter cheap.** Fully sorting the sample window every 20 frames
+  made the meter itself a periodic frametime spike. It now partial-sorts just the
+  worst 1 % into a reused buffer, twice a second.
 - **Eighth-block canvas:** glyphs U+2581..2588 give `rows*8` vertical
   resolution with full per-cell truecolor; `PixelCanvas` diffs against the
   previous frame and emits only changed cells.

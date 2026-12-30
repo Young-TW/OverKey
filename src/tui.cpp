@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include "frame_pacer.h"
 #include "strutil.h"
 
 namespace tui {
@@ -28,6 +31,20 @@ void appendUtf8(std::string& out, uint32_t cp) {
         out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
         out += static_cast<char>(0x80 | (cp & 0x3F));
     }
+}
+
+void appendInt(std::string& out, int v) {
+    char buf[12];
+    out.append(buf, std::to_chars(buf, buf + sizeof(buf), v).ptr);
+}
+
+void appendRgb(std::string& out, const char* prefix, int r, int g, int b) {
+    out += prefix;
+    appendInt(out, r);
+    out += ';';
+    appendInt(out, g);
+    out += ';';
+    appendInt(out, b);
 }
 
 }  // namespace
@@ -78,7 +95,14 @@ void Terminal::write(const std::string& s) {
     cv_.notify_one();
 }
 
+bool Terminal::ready() {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return outq_.empty() && !writing_;
+}
+
 void Terminal::writerLoop() {
+    // 與主迴圈同級：CPU 忙碌時畫好的幀才不會卡在這裡
+    const RealtimeScope realtime{std::chrono::milliseconds(2)};
     std::string chunk;
     for (;;) {
         {
@@ -86,6 +110,7 @@ void Terminal::writerLoop() {
             cv_.wait(lk, [&] { return stop_ || !outq_.empty(); });
             if (stop_ && outq_.empty()) return;
             chunk.swap(outq_);
+            writing_ = true;
         }
         size_t off = 0;
         while (off < chunk.size()) {
@@ -95,6 +120,8 @@ void Terminal::writerLoop() {
             else break;
         }
         chunk.clear();
+        std::lock_guard<std::mutex> lk(mtx_);
+        writing_ = false;
     }
 }
 
@@ -296,13 +323,12 @@ void PixelCanvas::putText(int cx, int cy, const std::string& s, Rgb color) {
     }
 }
 
-void PixelCanvas::flush(std::string& out) {
+void PixelCanvas::flush(std::string& out, const std::string& extra) {
     out.clear();
     out += "\x1b[?2026h";  // 開始同步輸出：終端機原子換幀，避免半幀撕裂
-    bool sgrSet = false;
+    const size_t headerLen = out.size();
     int lr = -1, lg = -1, lb = -1, lbr = -1, lbg = -1, lbb = -1;
     int curRow = -1, curCol = -1;
-    char seq[48];
 
     for (int y = 0; y < rows_; ++y) {
         for (int x = 0; x < cols_; ++x) {
@@ -354,24 +380,37 @@ void PixelCanvas::flush(std::string& out) {
             prev_[cidx] = cell;
 
             if (y != curRow || x != curCol) {
-                std::snprintf(seq, sizeof(seq), "\x1b[%d;%dH", y + 1, x + 1);
-                out += seq;
+                out += "\x1b[";
+                appendInt(out, y + 1);
+                out += ';';
+                appendInt(out, x + 1);
+                out += 'H';
             }
-            if (!sgrSet || cell.fr != lr || cell.fg != lg || cell.fb != lb ||
-                cell.br != lbr || cell.bg != lbg || cell.bb != lbb) {
-                std::snprintf(seq, sizeof(seq), "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm", cell.fr,
-                              cell.fg, cell.fb, cell.br, cell.bg, cell.bb);
-                out += seq;
+            // 只送有變的顏色分量；空格看不到前景色，不必為它切換
+            const bool fgDiff =
+                cell.cp != ' ' && (cell.fr != lr || cell.fg != lg || cell.fb != lb);
+            const bool bgDiff = cell.br != lbr || cell.bg != lbg || cell.bb != lbb;
+            if (fgDiff) {
+                appendRgb(out, "\x1b[38;2;", cell.fr, cell.fg, cell.fb);
                 lr = cell.fr; lg = cell.fg; lb = cell.fb;
-                lbr = cell.br; lbg = cell.bg; lbb = cell.bb;
-                sgrSet = true;
             }
+            if (bgDiff) {
+                appendRgb(out, fgDiff ? ";48;2;" : "\x1b[48;2;", cell.br, cell.bg, cell.bb);
+                lbr = cell.br; lbg = cell.bg; lbb = cell.bb;
+            }
+            if (fgDiff || bgDiff) out += 'm';
             appendUtf8(out, cell.cp);
             curRow = y;
             curCol = x + 1;  // 終端機自動右移
         }
     }
-    out += "\x1b[0m\x1b[?2026l";  // 重置色彩、結束同步輸出
+    if (out.size() == headerLen && extra.empty()) {
+        out.clear();
+        return;
+    }
+    out += "\x1b[0m";
+    out += extra;
+    out += "\x1b[?2026l";  // 結束同步輸出
 }
 
 std::string base64Encode(const unsigned char* data, std::size_t n) {

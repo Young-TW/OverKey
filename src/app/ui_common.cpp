@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 
 namespace {
 
@@ -42,8 +43,6 @@ const uint8_t* bigGlyphOf(char c) {
 }
 
 }  // namespace
-
-bool rateModded(float r) { return std::abs(r - 1.0f) > 1e-3f; }
 
 // Quaver 難度值的配色階（藍→綠→黃→橘→紅→紫，對應約 0–25+ 的 rating 帶）
 Rgb diffRgb(double diff) {
@@ -122,6 +121,17 @@ std::string sparkline(const std::vector<double>& values) {
         out += {'\xE2', '\x96', static_cast<char>(0x81 + level)};
     }
     return out;
+}
+
+std::string groupLabel(const ScoreGroup& g) {
+    std::string s;
+    if (std::abs(g.rate - 1.0) > 1e-3) {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%.2fx", g.rate);
+        s = buf;
+    }
+    if (!g.rules.empty()) s += (s.empty() ? "" : " ") + g.rules;
+    return s;
 }
 
 int normKey(int k) { return (k >= 'A' && k <= 'Z') ? k + 32 : k; }

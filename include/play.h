@@ -52,6 +52,11 @@ private:
     bool anchorPending_ = true;
 };
 
+// 一局的判定規則
+struct PlayRules {
+    double rate = 1.0;  // 播放倍率；判定窗隨之放大，使實際毫秒數不變
+};
+
 // 一局遊玩的純邏輯：音符狀態、判定、計分、統計。
 // 只吃「時間」與「按鍵事件」，不碰渲染/輸入/音訊；命中以事件回報給前端做聲光。
 class PlaySession {
@@ -62,10 +67,10 @@ public:
     struct HitEvent {
         int lane;
         Judgment judgment;  // 僅命中（非 Miss）才回報
-        double errMs;       // 有號誤差（>0 = 偏晚按），供前端畫誤差條；長押自動完成為 0
+        double errMs;       // 有號誤差，實際毫秒（>0 = 偏晚按），供前端畫誤差條；長押自動完成為 0
     };
 
-    explicit PlaySession(std::vector<ManiaNote> notes);
+    explicit PlaySession(std::vector<ManiaNote> notes, PlayRules rules = {});
 
     void press(int lane, double songTimeMs);
     void release(int lane, double songTimeMs);
@@ -97,6 +102,8 @@ private:
     void recordError(double signedErrMs);
     Judgment judgeByError(double absErrMs) const;
 
+    PlayRules rules_;
+    double hitWindowMs_;  // 最大判定視窗（歌曲時間）
     std::vector<ManiaNote> notes_;
     std::vector<NoteState> state_;
     std::size_t firstActive_ = 0;

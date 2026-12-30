@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -63,14 +64,16 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
     const std::vector<ScoreRecord> plays = scores.history(entry.hash);
     if (plays.empty()) return;
     const Beatmap map = loadBeatmap(entry.path);
-    const double quaverDiff = quaverDifficulty(map.notes, map.keyCount);
-    const double osuStar = osuStarRating(map.notes, map.keyCount);
+    struct Difficulty {
+        double quaver, osu;
+    };
+    std::map<double, Difficulty> byRate;
+    for (const ScoreRecord& r : plays)
+        if (!byRate.count(r.group.rate))
+            byRate[r.group.rate] = {quaverDifficulty(map.notes, map.keyCount, r.group.rate),
+                                    osuStarRating(map.notes, map.keyCount, r.group.rate)};
 
     const int n = static_cast<int>(plays.size());
-    const int bestScore =
-        std::max_element(plays.begin(), plays.end(), [](const auto& a, const auto& b) {
-            return a.score < b.score;
-        })->score;
     int selected = n - 1;
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
@@ -104,7 +107,7 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
 
         const int listTop = kChartTop + chartRows + 2;
         canvas.putText(4, listTop - 1,
-                       "date              grade  accuracy     score   combo      QR       PP", kGray);
+                       "date              grade  accuracy     score   combo      QR       PP   mods", kGray);
         const int visible = std::max(1, term.rows() - listTop - 1);
         const int selRow = n - 1 - selected;  // 清單由新到舊
         const int scroll = std::clamp(selRow - visible / 2, 0, std::max(0, n - visible));
@@ -115,14 +118,15 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
             const bool sel = i == selected;
             if (sel) canvas.fillRectBg(1, y, term.cols() - 2, y, kSelBg);
             const Rgb text = sel ? kWhite : kGray;
-            canvas.putText(2, y, r.score == bestScore ? "*" : " ", kGold);
+            canvas.putText(2, y, r.score == scores.best(entry.hash, r.group).score ? "*" : " ", kGold);
             canvas.putText(4, y, dateLabel(r.playedAt), text);
             canvas.putText(23, y, r.grade, gradeRgb(r.grade.c_str()));
             std::snprintf(buf, sizeof(buf), "%7.2f%% %9d  %5dx", r.accuracy, r.score, r.maxCombo);
             canvas.putText(29, y, buf, text);
             if (r.hasRating()) {
+                const Difficulty& d = byRate[r.group.rate];
                 const RatingEstimate e =
-                    makeRating(quaverDiff, osuStar, r.quaverCounts, r.osuCounts);
+                    makeRating(d.quaver, d.osu, r.quaverCounts, r.osuCounts);
                 std::snprintf(buf, sizeof(buf), "%6.2f", e.quaverRating);
                 canvas.putText(56, y, buf, sel ? kPurple : fadeToBg(kPurple, 0.7f));
                 std::snprintf(buf, sizeof(buf), "%7.2f", e.osuPP);
@@ -130,6 +134,7 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
             } else {
                 canvas.putText(61, y, "-        -", kGray);
             }
+            canvas.putText(74, y, groupLabel(r.group), kGold);
         }
         canvas.flush(out);
         term.write(out);

@@ -16,6 +16,7 @@ static_assert(ScoreRecord::kHistBins == PlaySession::kHistBins,
 struct ResultScreenData {
     std::string title;
     std::string grade;
+    std::string mods;                  // 倍率等修改標籤；空 = 無
     double accuracy = 0.0;
     int score = 0;
     int maxCombo = 0;

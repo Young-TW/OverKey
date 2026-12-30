@@ -12,6 +12,7 @@
 #include "library.h"
 #include "map.h"
 #include "metric_cache.h"
+#include "mods.h"
 #include "play.h"
 #include "pp.h"
 #include "rating_tracker.h"
@@ -197,6 +198,17 @@ void testHitEventError() {
     }
 }
 
+// 倍速：判定窗依倍率放大（實際毫秒不變），回報的誤差換算回實際毫秒
+void testRateWindows() {
+    std::printf("rate windows\n");
+    PlaySession s({{0, 1000, -1}, {1, 1000, -1}}, PlayRules{2.0});
+    s.press(0, 1060);
+    s.press(1, 1240);
+    const auto ev = s.drainEvents();
+    CHECK(ev.size() == 2 && ev[0].judgment == Judgment::Perfect && ev[0].errMs == 30.0);
+    CHECK(ev[1].judgment == Judgment::Bad && s.meanErrorMs() == 75.0);
+}
+
 void testScoringAndMiss() {
     std::printf("scoring / miss / combo\n");
     PlaySession s(std::vector<ManiaNote>{{0, 1000, -1}, {1, 1000, -1}, {2, 1000, -1}});
@@ -361,11 +373,22 @@ void testScores() {
         CHECK(sb.best("00ff").score == 1500);
         CHECK(sb.history("00ff").size() == 3);
         CHECK(sb.history("other").empty());
+        // 不同倍率分開排名，但都留在同一份歷史
+        Mods fast;
+        for (int i = 0; i < 10; ++i) fast.stepRate(1);
+        CHECK(fast.rate() == 1.5 && fast.label() == "1.50x" && Mods{}.label().empty());
+        CHECK(!sb.best("00ff", fast.scoreGroup()).valid);
+        ScoreRecord r = rec;
+        r.group = fast.scoreGroup();
+        r.score = 700;
+        CHECK(sb.add(r));
+        CHECK(sb.best("00ff", fast.scoreGroup()).score == 700 && sb.best("00ff").score == 1500);
     }
     {
         const ScoreBook sb(f);  // 重載
         const auto h = sb.history("00ff");
-        CHECK(h.size() == 3 && h[0].score == 1000 && h[1].score == 800);
+        CHECK(h.size() == 4 && h[0].score == 1000 && h[1].score == 800);
+        CHECK(h[3].group == (ScoreGroup{1.5, ""}));
         const ScoreRecord r = sb.best("00ff");
         CHECK(r.valid && r.score == 1500 && r.grade == "A" && r.playedAt == 1700000000);
         CHECK(r.path == "maps/Song [HARD].osu");
@@ -909,6 +932,7 @@ int main() {
     testQuaParsing();
     testJudgmentTiers();
     testHitEventError();
+    testRateWindows();
     testScoringAndMiss();
     testLongNote();
     testSongClock();

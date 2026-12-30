@@ -214,7 +214,7 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
 }  // namespace
 
 int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
-            const Settings& settings, float rate, bool autoPlay, ScoreBook& scores,
+            const Settings& settings, const Mods& mods, ScoreBook& scores,
             MapImporter& importer, const fs::path& mapsDir, SortKey& sortKey, bool& sortAsc,
             int& keyFilter, MenuCache& cache) {
     PixelCanvas canvas(term.cols(), term.rows());
@@ -272,7 +272,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (bests.size() != entries.size()) {
             bests.assign(entries.size(), ScoreRecord{});
             for (int i = 0; i < static_cast<int>(entries.size()); ++i)
-                bests[i] = scores.best(entries[i].hash);
+                bests[i] = scores.best(entries[i].hash, mods.scoreGroup());
         }
         auto rowOf = [&](int i) {
             return SortRow{&entries[i].label, &entries[i].metrics, &bests[i]};
@@ -447,9 +447,9 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (filtered.empty()) continue;
             if (e.code == 'j' || e.code == kKeyDown) stepSel(1);
             if (e.code == 'k' || e.code == kKeyUp) stepSel(-1);
-            if (e.code == 'r' && scores.best(entries[selected].hash).valid)
+            if (e.code == 'r' && scores.best(entries[selected].hash, mods.scoreGroup()).valid)
                 return leave(kMenuResult);  // 回放歷史最佳結算
-            if (e.code == 'h' && scores.best(entries[selected].hash).valid)
+            if (e.code == 'h' && !scores.history(entries[selected].hash).empty())
                 return leave(kMenuHistory);
             if (e.code == 13 || e.code == 32) return leave(selected);
         }
@@ -511,13 +511,13 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (!filtered.empty() && selected != infoFor && selected != infoLoadFor &&
             !infoLoad.valid() && sinceChange > 0.08) {
             infoLoadFor = selected;
-            infoLoad = loader.submit([p = entries[selected].path] {
+            infoLoad = loader.submit([p = entries[selected].path, rate = mods.rate()] {
                 MenuInfo mi;
                 mi.info = loadBeatmapInfo(p);
                 const Beatmap bm = loadBeatmap(p);
                 mi.notes = bm.notes;  // 留給 F1 預覽用
-                mi.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount);
-                mi.osuStar = osuStarRating(bm.notes, bm.keyCount);
+                mi.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount, rate);
+                mi.osuStar = osuStarRating(bm.notes, bm.keyCount, rate);
                 return mi;
             });
         }
@@ -776,12 +776,9 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             }
             canvas.putText(2, 3, line, kGold);
         }
-        if (rateModded(rate)) {  // 有開 mod 時提示
-            char rbuf[24];
-            std::snprintf(rbuf, sizeof(rbuf), "RATE %.2fx", rate);
-            canvas.putText(term.cols() / 2 - 2, 1, rbuf, kGold);
-        }
-        if (autoPlay) canvas.putText(term.cols() / 2 - 2, 2, "AUTO", kGold);
+        if (const std::string label = mods.label(); !label.empty())
+            canvas.putText(term.cols() / 2 - 2, 1, "MODS " + label, kGold);
+        if (mods.autoPlay) canvas.putText(term.cols() / 2 - 2, 2, "AUTO", kGold);
 
         if (rows.empty()) {
             canvas.putText(2, 4,
@@ -879,8 +876,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 std::snprintf(buf, sizeof(buf), "length %d:%02d", sec / 60, sec % 60);
                 canvas.putText(px, y++, buf, kWhite);
                 ++y;
-                const ScoreRecord rec = scores.best(entries[selected].hash);
-                canvas.putText(px, y++, "BEST", kGray);
+                const ScoreRecord rec = scores.best(entries[selected].hash, mods.scoreGroup());
+                canvas.putText(px, y++, mods.rateChanged() ? "BEST  " + mods.label() : "BEST", kGray);
                 if (rec.valid) {
                     std::snprintf(buf, sizeof(buf), "%s  %.2f%%", rec.grade.c_str(),
                                   rec.accuracy);
@@ -905,7 +902,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                          i < std::min(plays.size(), kRecent) && y < term.rows() - 1; ++i) {
                         const ScoreRecord& r = plays[plays.size() - 1 - i];
                         canvas.putText(px, y, r.grade, gradeRgb(r.grade.c_str()));
-                        std::snprintf(buf, sizeof(buf), "%6.2f%%  %d", r.accuracy, r.score);
+                        std::snprintf(buf, sizeof(buf), "%6.2f%%  %d  %s", r.accuracy, r.score,
+                                      groupLabel(r.group).c_str());
                         canvas.putText(px + 3, y++, buf, kGray);
                     }
                 }

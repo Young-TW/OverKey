@@ -8,6 +8,13 @@
 #include <unordered_map>
 #include <vector>
 
+// 成績可比較的範圍：只有倍率與計分規則都相同的成績才互相比較
+struct ScoreGroup {
+    double rate = 1.0;
+    std::string rules;  // 影響計分的規則標籤；空 = 預設規則
+    bool operator==(const ScoreGroup& o) const;
+};
+
 // 一場遊玩的成績
 struct ScoreRecord {
     // v2 延伸欄位的尺寸常數（kHistBins 需與 PlaySession::kHistBins 相同）
@@ -17,6 +24,7 @@ struct ScoreRecord {
     std::string mapHash;       // 譜面內容雜湊（hashFile）；空 = 舊紀錄尚未對應到譜面
     std::string path;          // 遊玩當時的譜面路徑（僅供參考與舊紀錄遷移）
     std::int64_t playedAt = 0; // unix 秒；0 = 舊紀錄無此資料
+    ScoreGroup group;
 
     int score = 0;
     double accuracy = 0.0;   // 0..100
@@ -50,11 +58,11 @@ public:
     void adopt(const std::string& path, const std::string& mapHash);
     void saveIfMigrated();
 
-    // 該譜面分數最高的一場；無紀錄回傳 valid=false 的預設值
-    ScoreRecord best(const std::string& mapHash) const;
+    // 該譜面同一比較範圍內分數最高的一場；無紀錄回傳 valid=false 的預設值
+    ScoreRecord best(const std::string& mapHash, const ScoreGroup& group = {}) const;
     std::vector<ScoreRecord> history(const std::string& mapHash) const;  // 由舊到新
 
-    // 新增一場並立即寫入檔案；回傳是否刷新該譜面最佳
+    // 新增一場並立即寫入檔案；回傳是否刷新同範圍的最佳
     bool add(ScoreRecord r);
 
     const std::vector<ScoreRecord>& all() const { return records_; }

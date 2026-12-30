@@ -113,14 +113,17 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
 }  // namespace
 
 void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
-              ScoreBook& scores, float rate, bool autoPlay) {
+              ScoreBook& scores, const Mods& mods) {
+    const double rate = mods.rate();
+    const ScoreGroup group = mods.scoreGroup();
     Beatmap map = loadBeatmap(entry.path);
     if (map.notes.empty()) return;
 
-    ScoreRecord prevBest = scores.best(entry.hash);
+    ScoreRecord prevBest = scores.best(entry.hash, group);
     bool recorded = false;  // 是否已提交本局成績
 
-    PlaySession session(map.notes);
+    const PlayRules rules{rate};
+    PlaySession session(map.notes, rules);
     RatingTracker rating{map, rate};  // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
     const int keyCount = std::clamp(map.keyCount, 4, 7);
     const int* laneKeys = settings.laneKeys(keyCount).data();
@@ -137,7 +140,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     const bool haveMusic = music.valid();
     if (haveMusic) {
         SetMusicVolume(music.get(), settings.musicVolume);
-        SetMusicPitch(music.get(), rate);  // rate mod：改播放速度（音高一起變）
+        SetMusicPitch(music.get(), static_cast<float>(rate));  // rate mod：改播放速度（音高一起變）
     }
 
     // 譜包自帶打擊取樣優先，否則用傳入的合成音
@@ -194,7 +197,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     std::vector<AutoEvent> autoEvents;
     std::vector<double> autoHits;
     std::size_t nextAutoEvent = 0, nextAutoHit = 0;
-    if (autoPlay) {
+    if (mods.autoPlay) {
         for (const ManiaNote& n : map.notes) {
             autoEvents.push_back({n.startTime, n.column, true});
             autoHits.push_back(n.startTime);
@@ -217,12 +220,12 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             ResumeMusicStream(music.get());  // 若暫停中，先恢復才能正確倒回 0
             StopMusicStream(music.get());
         }
-        session = PlaySession(map.notes);
+        session = PlaySession(map.notes, rules);
         errMarks.clear();                  // 清空命中誤差條刻度
         rating.reset();
         if (recorded) {  // 剛打完這局已入帳，重試是新的一場
             recorded = false;
-            prevBest = scores.best(entry.hash);
+            prevBest = scores.best(entry.hash, group);
         }
         clock = SongClock{kLeadInMs};
         clock.setRate(rate);
@@ -346,7 +349,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     songTimeMs = target + offset;
                     continue;
                 }
-                if (autoPlay) continue;  // auto-play：不讀軌道輸入
+                if (mods.autoPlay) continue;  // auto-play：不讀軌道輸入
                 const int lane = laneOf(e.code, laneKeys, keyCount);
                 if (lane < 0) continue;
                 if (press) {
@@ -387,7 +390,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                 if (errMarks.size() > kMaxErrMarks) errMarks.pop_front();
                 anyHit = true;
             }
-            if (autoPlay) {
+            if (mods.autoPlay) {
                 anyHit = false;
                 const double now = clock.timeMs();
                 for (; nextAutoHit < autoHits.size() &&
@@ -398,11 +401,12 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             if (anyHit) PlaySound(hitSound);
             if (session.finished(songTimeMs)) {
                 playing = false;
-                if (!recorded && !rateModded(rate) && !autoPlay) {  // auto/rate mod 局不計入 best
+                if (!recorded && !mods.autoPlay && session.score() > 0) {
                     ScoreRecord rec;
                     rec.mapHash = entry.hash;
                     rec.path = entry.path.string();
                     rec.playedAt = std::time(nullptr);
+                    rec.group = group;
                     rec.score = session.score();
                     rec.accuracy = session.accuracy();
                     rec.grade = session.grade();
@@ -544,11 +548,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             std::snprintf(buf, sizeof(buf), "SPEED %.1fx %.0fms", settings.scrollSpeed,
                           (term.rows() * 8) / pxPerMs);
             canvas.putText(1, 5, buf, kGray);
-            if (rateModded(rate)) {
-                std::snprintf(buf, sizeof(buf), "RATE %.2fx", rate);
-                canvas.putText(1, 7, buf, kGold);
-            }
-            if (autoPlay) canvas.putText(1, 8, "AUTO", kGold);
+            canvas.putText(1, 7, mods.label(), kGold);
+            if (mods.autoPlay) canvas.putText(1, 8, "AUTO", kGold);
             std::snprintf(buf, sizeof(buf), "FPS %.0f  1%%%.0f  .1%%%.0f", fps.avg, fps.low1,
                           fps.low01);
             canvas.putText(1, 6, buf, kGray);
@@ -589,6 +590,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             rd.score = session.score();
             rd.maxCombo = session.maxCombo();
             rd.rating = rating.final();
+            rd.mods = mods.label();
             rd.counts = {session.count(Judgment::Perfect), session.count(Judgment::Great),
                          session.count(Judgment::Good), session.count(Judgment::Bad),
                          session.count(Judgment::Miss)};
@@ -597,9 +599,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             rd.meanErrMs = session.meanErrorMs();
             rd.suggestedOffsetMs = settings.audioOffsetMs - (int)std::lround(rd.meanErrMs);
             char fbuf[48];
-            if (rateModded(rate)) {
-                std::snprintf(fbuf, sizeof(fbuf), "RATE %.2fx  -  not recorded", rate);
-                rd.footer = fbuf;
+            if (mods.autoPlay) {
+                rd.footer = "AUTO  -  not recorded";
                 rd.footerColor = kGold;
             } else if (prevBest.valid && session.score() > prevBest.score) {
                 rd.footer = "NEW RECORD!";  // 破紀錄：金字 + 暗金底條

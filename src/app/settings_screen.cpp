@@ -153,7 +153,7 @@ void runSettings(Terminal& term, Settings& settings) {
     }
 }
 
-void runModMenu(Terminal& term, float& rate, bool& autoPlay) {
+void runModMenu(Terminal& term, Mods& mods) {
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
     auto next = Clock::now();
@@ -166,26 +166,23 @@ void runModMenu(Terminal& term, float& rate, bool& autoPlay) {
         for (const KeyEvent& e : term.poll()) {
             if (e.type != KeyEvent::Press) continue;
             if (e.code == 27 || e.code == 'q' || e.code == 9 || e.code == 'm') return;
-            if (e.code == 'a') autoPlay = !autoPlay;
+            if (e.code == 'a') mods.autoPlay = !mods.autoPlay;
             const int dir = (e.code == kKeyRight || e.code == 'l') ? 1
                             : (e.code == kKeyLeft || e.code == 'h') ? -1
                                                                     : 0;
-            if (dir) {
-                rate = std::clamp(rate + dir * kRateStep, kRateMin, kRateMax);
-                rate = std::round(rate / kRateStep) * kRateStep;  // 貼齊階距、去除累積誤差
-            }
-            if (e.code == 'r') rate = 1.0f;  // 重設
+            if (dir) mods.stepRate(dir);
+            if (e.code == 'r') mods.ratePercent = 100;
         }
 
         canvas.clear();
         canvas.putText(2, 1, "MODS", kGold);
         char buf[32];
-        std::snprintf(buf, sizeof(buf), "%.2fx", rate);
-        const bool rateOn = rateModded(rate);
+        std::snprintf(buf, sizeof(buf), "%.2fx", mods.rate());
+        const bool rateOn = mods.rateChanged();
         canvas.putText(4, 3, "> Rate", rateOn ? kGold : kWhite);
         canvas.putText(20, 3, buf, rateOn ? kGold : kWhite);
-        canvas.putText(4, 5, "> Auto-play", autoPlay ? kGold : kWhite);
-        canvas.putText(20, 5, autoPlay ? "ON" : "OFF", autoPlay ? kGold : kWhite);
+        canvas.putText(4, 5, "> Auto-play", mods.autoPlay ? kGold : kWhite);
+        canvas.putText(20, 5, mods.autoPlay ? "ON" : "OFF", mods.autoPlay ? kGold : kWhite);
         canvas.putText(4, 7, "left/right rate   a auto   r reset   esc back", kGray);
         canvas.putText(4, 8, "0.5x-2.0x: changes song speed & pitch (difficulty scales)", kGray);
 

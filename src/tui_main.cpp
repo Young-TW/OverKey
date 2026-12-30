@@ -27,7 +27,7 @@ Sound makeHitSound() {
         const float t = static_cast<float>(i) / sr;
         const float env = std::exp(-t * 55.0f);
         const float tone = std::sin(2.0f * PI * 880.0f * t);
-        const float noise = (static_cast<float>(std::rand()) / RAND_MAX) * 2.0f - 1.0f;
+        const float noise = (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * 2.0f - 1.0f;
         const float v = env * (0.6f * tone + 0.4f * noise * std::exp(-t * 180.0f));
         data[i] = static_cast<short>(std::clamp(v, -1.0f, 1.0f) * 28000.0f);
     }
@@ -67,14 +67,13 @@ int main(int argc, char* argv[]) {
                 break;
             }
         }
-        float rate = 1.0f;  // rate mod（暫時性，不存檔，每次啟動為 1.0x）
-        bool autoPlay = false;
+        Mods mods;
         // 排序／分組狀態：跨場次保留，並經由 overkey-cache.txt 跨啟動保留
         SortKey sortKey = static_cast<SortKey>(cache.sortKey());
         bool sortAsc = cache.sortAsc();
         int keyFilter = kKeyFilterAll;     // 鍵數篩選狀態（跨場次保留，不存檔）
         while (true) {
-            const int choice = runMenu(term, entries, selected, settings, rate, autoPlay,
+            const int choice = runMenu(term, entries, selected, settings, mods,
                                        scores, importer, mapsDir, sortKey, sortAsc,
                                        keyFilter, cache);
             if (choice == kMenuQuit) break;
@@ -85,11 +84,11 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             if (choice == kMenuMods) {
-                runModMenu(term, rate, autoPlay);
+                runModMenu(term, mods);
                 continue;
             }
             if (choice == kMenuResult) {  // 歷史最佳結算回放（選單 r 鍵）
-                const ScoreRecord rec = scores.best(entries[selected].hash);
+                const ScoreRecord rec = scores.best(entries[selected].hash, mods.scoreGroup());
                 if (rec.valid) viewResult(term, entries[selected], rec);
                 continue;
             }
@@ -98,7 +97,7 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             const float prevSpeed = settings.scrollSpeed;
-            playSong(term, entries[choice], settings, hit, scores, rate, autoPlay);
+            playSong(term, entries[choice], settings, hit, scores, mods);
             if (settings.scrollSpeed != prevSpeed)  // F3/F4 調過則存回
                 saveSettings(settings, kConfigFile);
         }

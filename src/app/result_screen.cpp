@@ -11,6 +11,7 @@
 void drawResultScreen(PixelCanvas& canvas, int cols, int rows, const ResultScreenData& d) {
     const int cx = cols / 2;
     canvas.putText(cx - 3, 1, "RESULT", kWhite);
+    canvas.putText(cx + 5, 1, d.mods, kGold);
     {  // 譜面標題（對齊 GUI；CJK 已有寬字元排版）
         const std::string t = strutil::ellipsizeDisplay(d.title, cols - 12);
         canvas.putText(cx - strutil::displayWidth(t) / 2, 2, t, kGray);
@@ -110,11 +111,12 @@ void viewResult(Terminal& term, const Entry& entry, const ScoreRecord& rec) {
     ResultScreenData rd;
     rd.title = map.title.empty() ? entry.label : map.title;
     rd.grade = rec.grade;
+    rd.mods = groupLabel(rec.group);
     rd.accuracy = rec.accuracy;
     rd.score = rec.score;
     rd.maxCombo = rec.maxCombo;
-    rd.rating = makeRating(quaverDifficulty(map.notes, map.keyCount),
-                           osuStarRating(map.notes, map.keyCount), rec.quaverCounts,
+    rd.rating = makeRating(quaverDifficulty(map.notes, map.keyCount, rec.group.rate),
+                           osuStarRating(map.notes, map.keyCount, rec.group.rate), rec.quaverCounts,
                            rec.osuCounts);
     rd.hasRating = rec.hasRating();
     rd.counts = rec.counts;

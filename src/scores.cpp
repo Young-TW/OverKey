@@ -1,5 +1,6 @@
 #include "scores.h"
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -51,6 +52,8 @@ bool parseV3(const std::string& line, ScoreRecord& r) {
             pos = tab + 1;
             if (name == "map") r.mapHash = val;
             else if (name == "time") r.playedAt = std::stoll(val);
+            else if (name == "rate") r.group.rate = std::stod(val);
+            else if (name == "rules") r.group.rules = val;
             else if (name == "score") r.score = std::stoi(val);
             else if (name == "acc") r.accuracy = std::stod(val);
             else if (name == "grade") r.grade = val;
@@ -121,7 +124,8 @@ bool parseLegacy(const std::string& line, ScoreRecord& r) {
 }
 
 void writeRecord(std::ostream& out, const ScoreRecord& r) {
-    out << "v3\tmap=" << r.mapHash << "\ttime=" << r.playedAt << "\tscore=" << r.score
+    out << "v3\tmap=" << r.mapHash << "\ttime=" << r.playedAt << "\trate=" << r.group.rate
+        << "\trules=" << r.group.rules << "\tscore=" << r.score
         << "\tacc=" << r.accuracy << "\tgrade=" << r.grade << "\tcombo=" << r.maxCombo
         << "\tcounts=";
     writeCsv(out, r.counts);
@@ -136,6 +140,10 @@ void writeRecord(std::ostream& out, const ScoreRecord& r) {
 }
 
 }  // namespace
+
+bool ScoreGroup::operator==(const ScoreGroup& o) const {
+    return std::abs(rate - o.rate) < 1e-3 && rules == o.rules;
+}
 
 ScoreBook::ScoreBook(std::filesystem::path file) : file_(std::move(file)) {
     std::ifstream in(file_);
@@ -170,12 +178,13 @@ void ScoreBook::saveIfMigrated() {
     save();
 }
 
-ScoreRecord ScoreBook::best(const std::string& mapHash) const {
+ScoreRecord ScoreBook::best(const std::string& mapHash, const ScoreGroup& group) const {
     const auto it = byHash_.find(mapHash);
     const ScoreRecord* top = nullptr;
     if (it != byHash_.end())
         for (const std::size_t idx : it->second)
-            if (!top || records_[idx].score > top->score) top = &records_[idx];
+            if (records_[idx].group == group && (!top || records_[idx].score > top->score))
+                top = &records_[idx];
     return top ? *top : ScoreRecord{};
 }
 
@@ -187,7 +196,7 @@ std::vector<ScoreRecord> ScoreBook::history(const std::string& mapHash) const {
 }
 
 bool ScoreBook::add(ScoreRecord r) {
-    const ScoreRecord prev = best(r.mapHash);
+    const ScoreRecord prev = best(r.mapHash, r.group);
     const bool improved = !prev.valid || r.score > prev.score;
     r.valid = true;
     byHash_[r.mapHash].push_back(records_.size());

@@ -66,8 +66,8 @@ double SongClock::slew(double errMs, double frameDeltaMs) {
     return std::clamp(errMs * std::min(1.0, frameDeltaMs / kSlewTimeMs), -limit, limit);
 }
 
-PlaySession::PlaySession(std::vector<ManiaNote> notes)
-    : notes_(std::move(notes)), state_(notes_.size(), NoteState::Idle) {
+PlaySession::PlaySession(std::vector<ManiaNote> notes, PlayRules rules)
+    : rules_(rules), hitWindowMs_(kHitWindowMs * rules.rate), notes_(std::move(notes)), state_(notes_.size(), NoteState::Idle) {
     std::stable_sort(notes_.begin(), notes_.end(), [](const ManiaNote& a, const ManiaNote& b) {
         return a.startTime < b.startTime;
     });
@@ -78,18 +78,18 @@ PlaySession::PlaySession(std::vector<ManiaNote> notes)
         if (firstNoteMs_ < 0 || n.startTime < firstNoteMs_) firstNoteMs_ = n.startTime;
         totalUnits_ += (n.endTime > 0) ? 2 : 1;  // 長押算頭、尾兩個判定單位
     }
-    songEndMs_ += kEndPadMs;
+    songEndMs_ += kEndPadMs * rules_.rate;
 }
 
 void PlaySession::press(int lane, double songTimeMs) {
     // 找該軌道中最接近現在、落在判定視窗內、尚未判定的音符頭
     int best = -1;
-    double bestAbs = kHitWindowMs + 1.0;
+    double bestAbs = hitWindowMs_ + 1.0;
     for (std::size_t i = firstActive_; i < notes_.size(); ++i) {
-        if (notes_[i].startTime > songTimeMs + kHitWindowMs) break;
+        if (notes_[i].startTime > songTimeMs + hitWindowMs_) break;
         if (state_[i] != NoteState::Idle || notes_[i].column != lane) continue;
         const double d = std::abs(notes_[i].startTime - songTimeMs);
-        if (d <= kHitWindowMs && d < bestAbs) {
+        if (d <= hitWindowMs_ && d < bestAbs) {
             bestAbs = d;
             best = static_cast<int>(i);
         }
@@ -101,7 +101,7 @@ void PlaySession::press(int lane, double songTimeMs) {
 
     const Judgment headJ = judgeByError(bestAbs);
     addJudgment(headJ);
-    if (headJ != Judgment::Miss) events_.push_back({lane, headJ, err});
+    if (headJ != Judgment::Miss) events_.push_back({lane, headJ, err / rules_.rate});
 
     if (notes_[best].endTime > 0) {
         state_[best] = NoteState::Holding;  // 長押：開始按住，尾部待判
@@ -119,25 +119,25 @@ void PlaySession::release(int lane, double songTimeMs) {
     state_[idx] = NoteState::Done;
     holding_[lane] = -1;
 
-    if (songTimeMs < n.endTime - kHitWindowMs) {
+    if (songTimeMs < n.endTime - hitWindowMs_) {
         addJudgment(Judgment::Miss);  // 提早放開
     } else {
         const double err = songTimeMs - n.endTime;
         recordError(err);
         const Judgment tailJ = judgeByError(std::abs(err));
         addJudgment(tailJ);
-        if (tailJ != Judgment::Miss) events_.push_back({lane, tailJ, err});
+        if (tailJ != Judgment::Miss) events_.push_back({lane, tailJ, err / rules_.rate});
     }
 }
 
 void PlaySession::advance(double songTimeMs) {
     for (std::size_t i = firstActive_; i < notes_.size(); ++i) {
         const ManiaNote& n = notes_[i];
-        if (n.startTime > songTimeMs + kHitWindowMs) break;
+        if (n.startTime > songTimeMs + hitWindowMs_) break;
         switch (state_[i]) {
             case NoteState::Idle:
                 // 頭部通過最大視窗仍未按 → Miss（長押則頭尾都算漏）
-                if (songTimeMs - n.startTime > kHitWindowMs) {
+                if (songTimeMs - n.startTime > hitWindowMs_) {
                     state_[i] = NoteState::Done;
                     addJudgment(Judgment::Miss);
                     if (n.endTime > 0) addJudgment(Judgment::Miss);
@@ -166,12 +166,13 @@ std::vector<PlaySession::HitEvent> PlaySession::drainEvents() {
 
 Judgment PlaySession::judgeByError(double absErrMs) const {
     for (int i = 0; i < 4; ++i) {
-        if (absErrMs <= kWindowMs[i]) return kTiers[i];
+        if (absErrMs <= kWindowMs[i] * rules_.rate) return kTiers[i];
     }
     return Judgment::Miss;
 }
 
 void PlaySession::recordError(double signedErrMs) {
+    signedErrMs /= rules_.rate;
     signedErrSum_ += signedErrMs;
     ++errSamples_;
     const double half = kHistBins / 2.0;

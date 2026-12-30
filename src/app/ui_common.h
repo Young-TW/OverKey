@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "play.h"
+#include "scores.h"
 #include "tui.h"
 
 // 各畫面共用的配色、大字與按鍵工具
@@ -33,13 +34,6 @@ inline constexpr double kBaseApproachMs = 550.0;
 inline constexpr auto kFramePeriod = std::chrono::microseconds(1000000 / 500);  // 目標 500fps（螢幕上限）
 inline constexpr auto kMenuPeriod = std::chrono::milliseconds(8);  // 選單／預覽 125fps
 
-inline constexpr float kRateMin = 0.5f;
-inline constexpr float kRateMax = 2.0f;
-inline constexpr float kRateStep = 0.05f;
-
-// rate 是否偏離 1.0x（用容差，避免 0.05f 累積誤差誤判 1.00x 為 mod）
-bool rateModded(float r);
-
 Rgb diffRgb(double diff);                 // Quaver 難度值的配色階
 Rgb laneColor(int col, int keyCount);     // 奇數鍵正中央為金色，其餘藍/白交替
 Rgb judgeRgb(Judgment j);
@@ -55,6 +49,8 @@ void drawBigDigits(PixelCanvas& canvas, int value, int cx, int cyPx, Rgb color, 
 
 // 一列高的迷你折線（▁▂▃▄▅▆▇█），高度以輸入的最小～最大值為範圍
 std::string sparkline(const std::vector<double>& values);
+
+std::string groupLabel(const ScoreGroup& g);  // 成績範圍標籤，預設範圍為空字串
 
 int normKey(int k);  // 大寫字母轉小寫
 int laneOf(int code, const int* keys, int keyCount);  // 按鍵對應的軌道，無則 -1

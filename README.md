@@ -191,7 +191,8 @@ include/settings.*                Settings struct + load/save
 include/tui.h, src/tui.cpp        terminal layer: raw mode, Kitty input, eighth-block canvas
 include/kitty_gfx.h, src/kitty_gfx.cpp  Kitty image placement (round notes, backgrounds)
 include/frame_pacer.h, src/frame_pacer.cpp  frame cadence and thread scheduling
-src/tui_main.cpp                  the game (menu, gameplay, settings, result)
+src/tui_main.cpp                  entry point and screen switching
+src/app/                          screens: menu, gameplay, settings, result + shared UI helpers
 include/rl_compat.h, src/rl_compat.cpp  raylib-compatible audio/image shim (miniaudio + stb)
 include/raii.h                    RAII wrappers for music/sound resources
 tests/test_core.cpp               unit tests for the logic core

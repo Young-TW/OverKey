@@ -105,6 +105,13 @@ endif()
 
 add_executable(overkey-tui
     src/tui_main.cpp
+    src/app/entry.cpp
+    src/app/graphics.cpp
+    src/app/menu.cpp
+    src/app/play_screen.cpp
+    src/app/result_screen.cpp
+    src/app/settings_screen.cpp
+    src/app/ui_common.cpp
     src/tui.cpp
     src/kitty_gfx.cpp
     src/frame_pacer.cpp

@@ -1,6 +1,7 @@
 #include "settings_screen.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -24,6 +25,26 @@ std::string keyLabel(int code) {
     return "#" + std::to_string(code);
 }
 
+// 色相旋轉 degrees 度；接近無彩度的顏色先補上飽和度，否則轉了看不出變化
+int rotateHue(int rgb, double degrees) {
+    const double r = (rgb >> 16 & 255) / 255.0, g = (rgb >> 8 & 255) / 255.0, b = (rgb & 255) / 255.0;
+    const double hi = std::max({r, g, b}), lo = std::min({r, g, b}), d = hi - lo;
+    double h = 0.0;
+    if (d > 0.0) {
+        if (hi == r) h = 60.0 * (g - b) / d;
+        else if (hi == g) h = 60.0 * (b - r) / d + 120.0;
+        else h = 60.0 * (r - g) / d + 240.0;
+    }
+    const double v = std::max(hi, 0.3);
+    const double s = std::max(hi > 0.0 ? d / hi : 0.0, 0.4);
+    h = std::fmod(h + degrees + 360.0, 360.0);
+    auto channel = [&](double n) {
+        const double k = std::fmod(n + h / 60.0, 6.0);
+        return (int)std::lround(255.0 * (v - v * s * std::clamp(std::min(k, 4.0 - k), 0.0, 1.0)));
+    };
+    return channel(5) << 16 | channel(3) << 8 | channel(1);
+}
+
 // 字母鍵改存大寫，與 GUI（raylib keycode）一致
 int toStoredKey(int kittyCode) {
     return (kittyCode >= 'a' && kittyCode <= 'z') ? kittyCode - 32 : kittyCode;
@@ -36,6 +57,7 @@ void runSettings(Terminal& term, Settings& settings) {
         const char* label;
         std::function<std::string()> value;
         std::function<void(int)> adjust;  // -1 / +1
+        int* color = nullptr;  // 顏色欄位：enter 可直接輸入 RRGGBB
     };
     auto text = [](const char* format, auto v) {
         char buf[48];
@@ -46,6 +68,15 @@ void runSettings(Terminal& term, Settings& settings) {
         field = std::clamp(field + delta, lo, hi);
     };
     Settings& s = settings;
+    auto colorItem = [&](const char* label, std::size_t index) {
+        return Item{label, [&s, text, index] { return text("%06X", s.customColors[index]); },
+                    [&s, index](int d) {
+                        s.theme = themeCount() - 1;  // 調色即切換到自訂配色
+                        s.customColors[index] = rotateHue(s.customColors[index], d * 10.0);
+                        applyTheme(s);
+                    },
+                    &s.customColors[index]};
+    };
     const std::vector<Item> items = {
         {"Audio offset", [&] { return text("%+d ms", s.audioOffsetMs); },
          [&](int d) { step(s.audioOffsetMs, d * 5, -300, 300); }},
@@ -70,6 +101,9 @@ void runSettings(Terminal& term, Settings& settings) {
              s.theme = (std::min(s.theme, themeCount() - 1) + d + themeCount()) % themeCount();
              applyTheme(s);
          }},
+        colorItem("  outer lanes", 0),
+        colorItem("  alternate lanes", 1),
+        colorItem("  center lane", 2),
         {"Max lane width", [&] { return text("%d", s.laneWidth); },
          [&](int d) { step(s.laneWidth, d, Settings::kLaneWidthMin, Settings::kLaneWidthMax); }},
         {"Judgment line", [&] { return text("%d rows up", s.judgeLineRow); },
@@ -117,6 +151,8 @@ void runSettings(Terminal& term, Settings& settings) {
     std::string out;
     int selected = 0;
     int rebinding = -1;
+    bool typingColor = false;
+    std::string hex;
     auto next = Clock::now();
     while (true) {
         term.refreshSize();
@@ -134,6 +170,18 @@ void runSettings(Terminal& term, Settings& settings) {
                 }
                 continue;
             }
+            if (typingColor) {
+                if (e.code == 27) typingColor = false;
+                else if ((e.code == 127 || e.code == 8) && !hex.empty()) hex.pop_back();
+                else if (e.code > 0 && e.code < 128 && std::isxdigit(e.code)) hex += (char)std::toupper(e.code);
+                if (hex.size() == 6) {
+                    s.theme = themeCount() - 1;
+                    *items[static_cast<std::size_t>(selected)].color = std::stoi(hex, nullptr, 16);
+                    applyTheme(s);
+                    typingColor = false;
+                }
+                continue;
+            }
             if (e.code == 27 || e.code == 'q' || e.code == 9) return;  // 存檔由呼叫端負責
             if (e.code == 'j' || e.code == kKeyDown) selected = (selected + 1) % fields;
             if (e.code == 'k' || e.code == kKeyUp) selected = (selected + fields - 1) % fields;
@@ -141,7 +189,12 @@ void runSettings(Terminal& term, Settings& settings) {
                             : (e.code == kKeyLeft || e.code == 'h') ? -1
                                                                     : 0;
             if (selected < itemCount) {
-                if (dir != 0) items[static_cast<std::size_t>(selected)].adjust(dir);
+                const Item& item = items[static_cast<std::size_t>(selected)];
+                if (dir != 0) item.adjust(dir);
+                if (item.color != nullptr && e.code == 13) {
+                    typingColor = true;
+                    hex.clear();
+                }
             } else if (e.code == 13 || e.code == 32) {
                 rebinding = selected;
             }
@@ -163,7 +216,11 @@ void runSettings(Terminal& term, Settings& settings) {
             const Item& item = items[static_cast<std::size_t>(i)];
             const bool sel = i == selected;
             put(4, i, (sel ? "> " : "  ") + std::string(item.label), sel ? kWhite : kGray);
-            put(28, i, item.value(), sel ? kGold : kWhite);
+            put(28, i, sel && typingColor ? "#" + hex + "_" : item.value(), sel ? kGold : kWhite);
+            if (item.color != nullptr)
+                put(40, i, "\u2588\u2588\u2588\u2588\u2588", Rgb{static_cast<uint8_t>(*item.color >> 16),
+                                             static_cast<uint8_t>(*item.color >> 8),
+                                             static_cast<uint8_t>(*item.color)});
             if (item.label == kThemeLabel)  // 7K 配色預覽
                 for (int c = 0; c < 7; ++c)
                     put(40 + c * 3, i, "\u2588\u2588", laneColor(c, 7));
@@ -183,7 +240,9 @@ void runSettings(Terminal& term, Settings& settings) {
             }
         }
         canvas.putText(4, term.rows() - 2,
-                       "up/down field   left/right adjust   enter rebind   esc save", kGray);
+                       typingColor ? "type a color as RRGGBB   esc cancel"
+                                   : "up/down field   left/right adjust   enter rebind or type a color   esc save",
+                       kGray);
 
         canvas.flush(out);
         term.write(out);

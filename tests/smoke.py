@@ -471,6 +471,10 @@ def test_settings(game, work):
     game.see("Audio offset")
     game.press(RIGHT)
     game.see("+5 ms")
+    game.press(*[DOWN] * 8, ENTER, *"12ab3f")  # 外側軌道的顏色
+    game.see("12AB3F")
+    game.see("Custom")
+    game.press(*[UP] * 8)
     game.press(UP)  # 環狀移到最後一個鍵位，須捲動才看得到
     game.see("4K KEYBINDS")
     game.wait(lambda s: re.search(r"> 4 +K", s.text()), "the last key binding")
@@ -482,7 +486,8 @@ def test_settings(game, work):
     game.quit()
     with open(os.path.join(work, "overkey.cfg")) as f:
         saved = f.read()
-    for line in ("audioOffsetMs=5", "keys4=68,70,74,80", "replayLimitMB=200"):
+    for line in ("audioOffsetMs=5", "keys4=68,70,74,80", "replayLimitMB=200",
+                 "customColors=12AB3F,EBEBEB,FFCB00", "theme=5"):
         if line not in saved:
             raise AssertionError(f"{line} not saved:\n{saved}")
 

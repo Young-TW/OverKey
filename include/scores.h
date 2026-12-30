@@ -35,6 +35,7 @@ struct ScoreRecord {
     ScoreGroup group;
     int keyCount = 0;          // 0 = 舊紀錄無此資料
     std::array<LaneStats, 7> lanes{};
+    std::string replay;        // 重播檔名（replays/ 內）；空 = 沒有
     std::string mods;          // 不影響計分的 mod 標籤（僅供顯示）
 
     int score = 0;

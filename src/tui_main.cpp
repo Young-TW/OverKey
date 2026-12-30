@@ -107,7 +107,13 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             if (choice == kMenuHistory) {
-                runHistory(term, entries[selected], scores);
+                const Entry entry = entries[selected];
+                int play = -1;
+                while (runHistory(term, entry, scores, play)) {
+                    const ScoreRecord rec = scores.history(entry.hash)[play];
+                    if (const auto replay = Replay::load(fs::path(kReplayDir) / rec.replay))
+                        playSong(term, entry, settings, hit, scores, mods, &*replay);
+                }
                 continue;
             }
             const float prevSpeed = settings.scrollSpeed;

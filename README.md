@@ -68,6 +68,8 @@ and `.qua` formats.
   and No LN are rated for what they are and keep separate bests; Auto-play is not recorded.
 - **Statistics** (`t`): weighted pp and Quaver totals, best grades, top plays, activity and
   accuracy per lane, which shows the finger that lags behind.
+- **Replays**: every finished play is saved to `replays/` (a few KB each). Press `w` in the
+  history to watch it.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
   under a hash of the map file, so moving or renaming folders loses nothing. Older score
   files are converted on first launch (the original is kept as `.bak`).

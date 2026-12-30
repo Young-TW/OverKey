@@ -20,6 +20,7 @@
 /overkey-scores.txt.bak
 /overkey-cache.txt
 /overkey-favorites.txt
+/replays/
 /overkey-debug.log
 
 /tools/map-import/node_modules/

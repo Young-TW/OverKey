@@ -61,9 +61,9 @@ void drawChart(PixelCanvas& canvas, const std::vector<ScoreRecord>& plays, int s
 
 }  // namespace
 
-void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
+bool runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores, int& selected) {
     const std::vector<ScoreRecord> plays = scores.history(entry.hash);
-    if (plays.empty()) return;
+    if (plays.empty()) return false;
     const Beatmap original = loadBeatmap(entry.path);
     struct Difficulty {
         double quaver, osu;
@@ -78,7 +78,7 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
     }
 
     const int n = static_cast<int>(plays.size());
-    int selected = n - 1;
+    if (selected < 0 || selected >= n) selected = n - 1;
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
     while (true) {
@@ -87,7 +87,9 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
             canvas.resize(term.cols(), term.rows());
         for (const KeyEvent& e : term.poll()) {
             if (e.type == KeyEvent::Release) continue;
-            if (e.code == 27 || e.code == 'q' || e.code == 'h' || e.code == 3) return;
+            if (e.code == 27 || e.code == 'q' || e.code == 'h' || e.code == 3)
+                return false;
+            if (e.code == 'w' && !plays[selected].replay.empty()) return true;
             if (e.code == kKeyDown || e.code == 'j') selected = std::max(0, selected - 1);
             if (e.code == kKeyUp || e.code == 'k') selected = std::min(n - 1, selected + 1);
             if (e.code == 13 || e.code == 32) {
@@ -100,7 +102,7 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
         canvas.putText(2, 1, "HISTORY", kGold);
         canvas.putText(11, 1, strutil::ellipsizeDisplay(entry.label, term.cols() - 13), kWhite);
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "%d play%s   up/down select   enter details   esc back", n,
+        std::snprintf(buf, sizeof(buf), "%d play%s   up/down select   enter details   w watch replay   esc back", n,
                       n == 1 ? "" : "s");
         canvas.putText(2, 2, buf, kGray);
 
@@ -124,6 +126,7 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
             const Rgb text = sel ? kWhite : kGray;
             canvas.putText(2, y, r.score == scores.best(entry.hash, r.group).score ? "*" : " ", kGold);
             canvas.putText(4, y, dateLabel(r.playedAt), text);
+            if (!r.replay.empty()) canvas.putText(21, y, "\xE2\x96\xB6", kSky);  // ▶ 有重播
             canvas.putText(23, y, r.grade, gradeRgb(r.grade.c_str()));
             std::snprintf(buf, sizeof(buf), "%7.2f%% %9d  %5dx", r.accuracy, r.score, r.maxCombo);
             canvas.putText(29, y, buf, text);

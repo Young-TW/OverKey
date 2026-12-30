@@ -69,6 +69,7 @@ bool parseV3(const std::string& line, ScoreRecord& r) {
             else if (name == "failed") r.failed = val == "1";
             else if (name == "keys") r.keyCount = std::stoi(val);
             else if (name == "lanes") parseLanes(val, r.lanes);
+            else if (name == "replay") r.replay = val;
             else if (name == "score") r.score = std::stoi(val);
             else if (name == "acc") r.accuracy = std::stod(val);
             else if (name == "grade") r.grade = val;
@@ -157,6 +158,7 @@ void writeRecord(std::ostream& out, const ScoreRecord& r) {
         out << (i ? "," : "") << l.units << ':' << l.points << ':' << l.errSamples << ':'
             << l.errSumMs;
     }
+    if (!r.replay.empty()) out << "\treplay=" << r.replay;
     out << "\tpath=" << r.path << '\n';
 }
 

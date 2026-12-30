@@ -109,12 +109,15 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
 }  // namespace
 
 void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
-              ScoreBook& scores, const Mods& mods) {
+              ScoreBook& scores, const Mods& requested, const Replay* replay) {
+    const Mods mods = replay ? replay->mods : requested;
+    const bool scripted = mods.autoPlay || replay;  // 按鍵來自腳本而非玩家
     const double rate = mods.rate();
     const ScoreGroup group = mods.scoreGroup();
     const Beatmap original = loadBeatmap(entry.path);
     if (original.notes.empty()) return;
-    const Beatmap map = mods.apply(original, std::random_device{}());
+    const unsigned seed = replay ? replay->seed : std::random_device{}();
+    const Beatmap map = mods.apply(original, seed);
 
     ScoreRecord prevBest = scores.best(entry.hash, group);
     bool recorded = false;  // 是否已提交本局成績
@@ -187,35 +190,54 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         if (kittyGfx) term.write(kKittyDeleteAll);
     };
 
-    // auto-play：依時間排序的按鍵事件（同時刻先放後按），以及提前送出的打擊聲
-    // （使發聲時刻正好落在音符上，頭與長押尾各一聲）
-    struct AutoEvent {
-        int timeMs;
-        int lane;
-        bool press;
-    };
-    std::vector<AutoEvent> autoEvents;
+    // 腳本按鍵：重播，或 auto-play 依譜面產生（依時間排序，同時刻先放後按）
+    std::vector<ReplayEvent> script;
+    std::size_t nextScripted = 0;
+    // auto-play 的打擊聲提前送出，使發聲時刻正好落在音符上（頭與長押尾各一聲）
     std::vector<double> autoHits;
-    std::size_t nextAutoEvent = 0, nextAutoHit = 0;
-    if (mods.autoPlay) {
+    std::size_t nextAutoHit = 0;
+    if (replay) {
+        script = replay->events;
+    } else if (mods.autoPlay) {
         for (const ManiaNote& n : map.notes) {
-            autoEvents.push_back({n.startTime, n.column, true});
+            script.push_back({static_cast<double>(n.startTime), n.column, true});
             autoHits.push_back(n.startTime);
             if (n.endTime > 0) {
-                autoEvents.push_back({n.endTime, n.column, false});
+                script.push_back({static_cast<double>(n.endTime), n.column, false});
                 autoHits.push_back(n.endTime);
             }
         }
-        std::stable_sort(autoEvents.begin(), autoEvents.end(),
-                         [](const AutoEvent& a, const AutoEvent& b) {
+        std::stable_sort(script.begin(), script.end(),
+                         [](const ReplayEvent& a, const ReplayEvent& b) {
                              return a.timeMs != b.timeMs ? a.timeMs < b.timeMs
                                                          : a.press < b.press;
                          });
         std::sort(autoHits.begin(), autoHits.end());
     }
 
+    Replay recording;  // 本局的按鍵紀錄
+    recording.mapHash = entry.hash;
+    recording.mods = mods;
+    recording.seed = seed;
+    double judgedUntilMs = -kLeadInMs;
+    // 判定一次按鍵。先推進到該時刻再處理，結果才與畫面更新頻率無關、可重現
+    auto feed = [&](const ReplayEvent& e) {
+        session.advance(e.timeMs);
+        rating.advance(e.timeMs);
+        judgedUntilMs = std::max(judgedUntilMs, e.timeMs);
+        if (e.press) {
+            session.press(e.lane, e.timeMs);
+            rating.press(e.lane, e.timeMs);
+        } else {
+            session.release(e.lane, e.timeMs);
+            rating.release(e.lane, e.timeMs);
+        }
+    };
+
     auto restartAttempt = [&] {
-        nextAutoEvent = nextAutoHit = 0;
+        nextScripted = nextAutoHit = 0;
+        recording.events.clear();
+        judgedUntilMs = -kLeadInMs;
         if (musicStarted) {
             ResumeMusicStream(music.get());  // 若暫停中，先恢復才能正確倒回 0
             StopMusicStream(music.get());
@@ -350,16 +372,15 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     songTimeMs = target + offset;
                     continue;
                 }
-                if (mods.autoPlay) continue;  // auto-play：不讀軌道輸入
+                if (scripted) continue;  // 不讀軌道輸入
                 const int lane = laneOf(e.code, laneKeys, keyCount);
                 if (lane < 0) continue;
-                if (press) {
-                    session.press(lane, eventMs);
-                    rating.press(lane, eventMs);
-                } else if (e.type == KeyEvent::Release) {
-                    session.release(lane, eventMs);
-                    rating.release(lane, eventMs);
-                }
+                if (e.type == KeyEvent::Repeat) continue;
+                // 按鍵可能略早於上一幀已判定到的時刻，不得倒退
+                const ReplayEvent event{Replay::quantize(std::max(eventMs, judgedUntilMs)), lane,
+                                        press};
+                recording.events.push_back(event);
+                feed(event);
             } else if (press && (e.code == 13 || e.code == 32 || e.code == 27)) {
                 cleanupImgs();
                 return;  // 結算畫面 → 回選單
@@ -369,20 +390,12 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         // ---- 更新 ----
         if (playing && !paused) {
             if (musicStarted) UpdateMusicStream(music.get());
-            for (; nextAutoEvent < autoEvents.size() &&
-                   autoEvents[nextAutoEvent].timeMs <= songTimeMs;
-                 ++nextAutoEvent) {
-                const AutoEvent& a = autoEvents[nextAutoEvent];
-                if (a.press) {
-                    session.press(a.lane, a.timeMs);
-                    rating.press(a.lane, a.timeMs);
-                } else {
-                    session.release(a.lane, a.timeMs);
-                    rating.release(a.lane, a.timeMs);
-                }
-            }
+            for (; nextScripted < script.size() && script[nextScripted].timeMs <= songTimeMs;
+                 ++nextScripted)
+                feed(script[nextScripted]);
             session.advance(songTimeMs);
             rating.advance(songTimeMs);
+            judgedUntilMs = std::max(judgedUntilMs, songTimeMs);
             bool anyHit = false;
             for (const auto& ev : session.drainEvents()) {
                 flashAt[ev.lane] = frameStart;  // 命中閃光
@@ -404,7 +417,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             if (failed || session.finished(songTimeMs)) {
                 playing = false;
                 if (failed && musicStarted) StopMusicStream(music.get());
-                if (!recorded && !mods.autoPlay && session.score() > 0) {
+                if (!recorded && !scripted && session.score() > 0) {
                     ScoreRecord rec;
                     rec.mapHash = entry.hash;
                     rec.path = entry.path.string();
@@ -429,6 +442,9 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     rec.hist = session.histogram();
                     rec.osuCounts = rating.osuCounts();
                     rec.quaverCounts = rating.quaverCounts();
+                    const std::string name =
+                        entry.hash + "-" + std::to_string(rec.playedAt) + ".okr";
+                    if (recording.save(fs::path(kReplayDir) / name)) rec.replay = name;
                     scores.add(std::move(rec));
                     recorded = true;
                 }
@@ -517,7 +533,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                           (term.rows() * 8) / pxPerMs);
             canvas.putText(1, 5, buf, kGray);
             canvas.putText(1, 7, mods.label(), kGold);
-            if (mods.autoPlay) canvas.putText(1, 8, "AUTO", kGold);
+            if (scripted) canvas.putText(1, 8, replay ? "REPLAY" : "AUTO", kGold);
             std::snprintf(buf, sizeof(buf), "FPS %.0f  1%%%.0f  .1%%%.0f", fps.avg, fps.low1,
                           fps.low01);
             canvas.putText(1, 6, buf, kGray);
@@ -576,8 +592,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             rd.meanErrMs = session.meanErrorMs();
             rd.suggestedOffsetMs = settings.audioOffsetMs - (int)std::lround(rd.meanErrMs);
             char fbuf[48];
-            if (mods.autoPlay) {
-                rd.footer = "AUTO  -  not recorded";
+            if (scripted) {
+                rd.footer = replay ? "REPLAY" : "AUTO  -  not recorded";
                 rd.footerColor = kGold;
             } else if (failed) {
                 rd.footer = "FAILED";

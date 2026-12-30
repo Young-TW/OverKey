@@ -17,6 +17,7 @@
 #include "play.h"
 #include "pp.h"
 #include "rating_tracker.h"
+#include "replay.h"
 #include "scores.h"
 #include "scroll.h"
 #include "search.h"
@@ -795,6 +796,63 @@ void testRatingTracker() {
     CHECK(t.osuCounts() == HitCounts{} && t.quaverCounts() == HitCounts{});
 }
 
+// 重播：存檔後重放得到相同判定，且與推進頻率無關
+void testReplay() {
+    std::printf("replay\n");
+    Beatmap map;
+    map.keyCount = 7;
+    map.notes = generatedChart(7, 9);
+    Replay r;
+    r.mapHash = "abcd";
+    r.seed = 4000000000u;
+    r.mods.ratePercent = 125;
+    r.mods.random = true;
+    r.mods.judge = JudgeLevel::Hard;
+    r.mods.judgeReleases = true;
+    unsigned x = 5;
+    for (const ManiaNote& n : r.mods.apply(map, r.seed).notes) {
+        x = x * 1103515245u + 12345u;
+        const double jitter = static_cast<double>((x >> 16) % 160) - 80.0 + 0.123456;
+        r.events.push_back({Replay::quantize(n.startTime + jitter), n.column, true});
+        r.events.push_back({Replay::quantize(std::max(n.startTime, n.endTime) + jitter + 30.0), n.column, false});
+    }
+    std::stable_sort(r.events.begin(), r.events.end(),
+                     [](const ReplayEvent& a, const ReplayEvent& b) { return a.timeMs < b.timeMs; });
+
+    const fs::path f = fs::temp_directory_path() / "overkey_test" / "replays" / "r.okr";
+    CHECK(r.save(f));
+    const auto loaded = Replay::load(f);
+    CHECK(loaded.has_value());
+    if (!loaded) return;
+    CHECK(loaded->mapHash == "abcd" && loaded->seed == r.seed && loaded->mods.ratePercent == 125);
+    CHECK(loaded->mods.random && !loaded->mods.mirror && loaded->mods.judge == JudgeLevel::Hard);
+    CHECK(loaded->events.size() == r.events.size());
+    CHECK(fs::file_size(f) < 200 + r.events.size() * 5);
+
+    auto simulate = [&](const Replay& rep, double frameMs) {
+        PlaySession s(rep.mods.apply(map, rep.seed).notes, rep.mods.playRules());
+        std::size_t next = 0;
+        for (double t = 0; t < 120000.0; t += frameMs) {
+            for (; next < rep.events.size() && rep.events[next].timeMs <= t; ++next) {
+                const ReplayEvent& e = rep.events[next];
+                s.advance(e.timeMs);
+                if (e.press) s.press(e.lane, e.timeMs);
+                else s.release(e.lane, e.timeMs);
+            }
+            s.advance(t);
+        }
+        return s;
+    };
+    const PlaySession a = simulate(r, 2.0), b = simulate(*loaded, 7.0);
+    CHECK(a.score() > 0 && a.count(Judgment::Miss) > 0);
+    CHECK(a.score() == b.score() && a.accuracy() == b.accuracy());
+    CHECK(a.histogram() == b.histogram() && a.meanErrorMs() == b.meanErrorMs());
+
+    { std::ofstream(f, std::ios::trunc) << "garbage"; }
+    CHECK(!Replay::load(f).has_value());
+    CHECK(!Replay::load(f.parent_path() / "none.okr").has_value());
+}
+
 // 選單搜尋用的字串工具：不分大小寫子字串比對 + UTF-8 輸入編輯
 void testStrutil() {
     std::printf("strutil\n");
@@ -1192,6 +1250,7 @@ int main() {
     testFavoritesAndRecent();
     testOfficialDifficulty();
     testRatingTracker();
+    testReplay();
     testScores();
     testStrutil();
     testPixelCanvas();

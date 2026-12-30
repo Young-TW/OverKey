@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "foreign_screen.h"
 #include "mods.h"
 #include "play_screen.h"
 #include "pp.h"
@@ -63,7 +64,8 @@ void drawChart(PixelCanvas& canvas, const std::vector<ScoreRecord>& plays, int s
 
 }  // namespace
 
-bool runHistory(Terminal& term, const Entry& entry, ScoreBook& scores, int& selected) {
+bool runHistory(Terminal& term, const Entry& entry, ScoreBook& scores, const std::string& player,
+                int& selected) {
     std::vector<ScoreRecord> plays = scores.history(entry.hash);
     if (plays.empty()) return false;
     const Beatmap original = loadBeatmap(entry.path);
@@ -111,6 +113,10 @@ bool runHistory(Terminal& term, const Entry& entry, ScoreBook& scores, int& sele
                 }
                 continue;
             }
+            if (e.code == 'e' && e.type == KeyEvent::Press) {
+                notice = exportReplay(entry, plays[selected], kReplayDir, player);
+                continue;
+            }
             if (e.code == 27 || e.code == 'q' || e.code == 'h' || e.code == 3)
                 return false;
             if (e.code == 'w' && !plays[selected].replay.empty()) return true;
@@ -126,7 +132,7 @@ bool runHistory(Terminal& term, const Entry& entry, ScoreBook& scores, int& sele
         canvas.putText(2, 1, "HISTORY", kGold);
         canvas.putText(11, 1, strutil::ellipsizeDisplay(entry.label, term.cols() - 13), kWhite);
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "%d play%s   up/down select   enter details   w watch   d delete replay   esc back", n,
+        std::snprintf(buf, sizeof(buf), "%d play%s   up/down select   enter details   w watch   e export   d delete replay   esc back", n,
                       n == 1 ? "" : "s");
         if (notice.empty()) canvas.putText(2, 2, buf, kGray);
         else canvas.putText(2, 2, notice, kGold);

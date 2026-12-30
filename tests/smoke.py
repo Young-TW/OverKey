@@ -467,6 +467,27 @@ def test_play(game, work):
     game.see("HISTORY")
     game.press("d")
     game.see("always kept")
+    game.press("e")
+    game.see("saved replays/exported/")
+    exported = os.path.join(work, "replays", "exported")
+    for name in os.listdir(exported):
+        shutil.copy(os.path.join(exported, name), os.path.join(work, "replays"))
+    game.press(ESC)
+    game.see("OVERKEY")
+    game.press("i")
+    game.see("judged here")
+    lines = {k: re.search(k + r" +([\d /]+)", game.screen.text()).group(1).strip()
+             for k in ("in the file", "judged here")}
+    if lines["in the file"] != lines["judged here"]:
+        raise AssertionError(f"exported counts differ: {lines}")
+    game.press(ENTER)
+    game.see("REPLAY")
+    game.press(ESC, DOWN, DOWN, ENTER)
+    game.see("REPLAYS FROM")
+    game.press(ESC)
+    game.see("OVERKEY")
+    game.press("h")
+    game.see("HISTORY")
     game.press("w")
     game.see("REPLAY")
     # 播放控制：暫停後時間不動，跳轉、變速，最後結果須與原成績相同

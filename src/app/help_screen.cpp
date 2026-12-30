@@ -24,6 +24,7 @@ constexpr Line kLines[] = {
     {"r", "best result"},
     {"h", "play history and replays"},
     {"p F1", "preview the map"},
+    {"i", "osu! and Quaver replays"},
     {"x", "practice a section"},
     {"m", "mods"},
     {"t", "statistics"},

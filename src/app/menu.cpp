@@ -188,6 +188,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (e.code == 'm') return leave(kMenuMods);
             if (e.code == 't') return leave(kMenuStats);
             if (e.code == 'c') return leave(kMenuCollections);
+            if (e.code == 'i') return leave(kMenuForeign);
             if (e.code >= '0' && e.code <= '9') {  // 數字鍵切換鍵數篩選，0 = 10K
                 view.keyFilter = toggleKeyFilter(
                     view.keyFilter, e.code == '0' ? 10 : e.code - '0', presentKeyCounts(entries));

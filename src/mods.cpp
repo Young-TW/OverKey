@@ -40,13 +40,16 @@ Beatmap Mods::apply(const Beatmap& map, unsigned seed) const {
     if (noLongNotes) removeLongNotes(out);
     std::vector<int> lanes(static_cast<std::size_t>(map.keyCount));
     std::iota(lanes.begin(), lanes.end(), 0);
+    // 刮盤軌留在原位（同 Quaver）
+    const auto last = lanes.end() - (map.hasScratch ? 1 : 0);
+    const std::size_t movable = static_cast<std::size_t>(last - lanes.begin());
     if (random) {  // 自行洗牌：std::shuffle 的結果隨標準庫而異，重播需要可重現
-        for (std::size_t i = lanes.size() - 1; i > 0; --i) {
+        for (std::size_t i = movable - 1; i > 0; --i) {
             seed = seed * 1103515245u + 12345u;
             std::swap(lanes[i], lanes[(seed >> 16) % (i + 1)]);
         }
     }
-    if (mirror) std::reverse(lanes.begin(), lanes.end());
+    if (mirror) std::reverse(lanes.begin(), last);
     for (ManiaNote& n : out.notes) n.column = lanes[static_cast<std::size_t>(n.column)];
     return out;
 }

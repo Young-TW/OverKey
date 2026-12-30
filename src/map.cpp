@@ -533,6 +533,7 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
     }
 
     if (keyCount > 0) map.keyCount = keyCount;
+    map.earlyVersion = offset != 0;
     sortScrollData(map);
     std::stable_sort(samplePoints.begin(), samplePoints.end(),
                      [](const SamplePoint& a, const SamplePoint& b) { return a.time < b.time; });

@@ -18,8 +18,11 @@ public:
     void release(int lane, double timeMs);
     void advance(double timeMs);
     const HitCounts& counts() const { return counts_; }
+    int maxCombo() const { return maxCombo_; }
+    int totalScore() const;  // lazer 標準化分數（不含 mod 倍率）；打完整張譜面後才有意義
 
 private:
+    void count(int result);
     struct Object {
         int start = 0, end = 0;
         bool isHold = false;
@@ -42,19 +45,26 @@ private:
     std::array<double, 6> windows_{};
     std::array<Lane, kMaxKeys> lanes_;
     HitCounts counts_{};
+    int combo_ = 0, maxCombo_ = 0;
+    double comboPortion_ = 0.0;
 };
 
 // 以 Quaver（Standard 判定窗）規則判定按鍵：每軌依序佇列，長押太晚放只降為 Good。
 class QuaverJudge {
 public:
+    static constexpr float kOkayWindowMs = 127.0f;
+
     QuaverJudge(const std::vector<ManiaNote>& notes, double rate);
 
     void press(int lane, double timeMs);
     void release(int lane, double timeMs);
     void advance(double timeMs);
     const HitCounts& counts() const { return counts_; }
+    int maxCombo() const { return maxCombo_; }
+    int totalScore() const;  // Quaver 的分數（滿分一百萬）；打完整張譜面後才有意義
 
 private:
+    void count(std::size_t result);
     struct Lane {
         std::vector<ManiaNote> notes;
         std::size_t next = 0;
@@ -63,6 +73,9 @@ private:
     std::array<float, 6> windows_{};
     std::array<Lane, kMaxKeys> lanes_;
     HitCounts counts_{};
+    int combo_ = 0, maxCombo_ = 0;
+    int multiplier_ = 0;
+    long long scoreSum_ = 0;
 };
 
 // 遊玩中的 osu!mania pp 與 Quaver rating。與 PlaySession 吃同一串按鍵事件，

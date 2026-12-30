@@ -56,6 +56,8 @@ add_library(overkey_core STATIC
     src/mods.cpp
     src/replay.cpp
     src/replay_store.cpp
+    src/foreign_replay.cpp
+    src/lzma.cpp
     src/ghost.cpp
     src/calibration.cpp
     src/hitsounds.cpp
@@ -121,6 +123,7 @@ add_executable(overkey-tui
     src/tui_main.cpp
     src/app/collections_screen.cpp
     src/app/entry.cpp
+    src/app/foreign_screen.cpp
     src/app/graphics.cpp
     src/app/help_screen.cpp
     src/app/history_screen.cpp
@@ -158,7 +161,7 @@ install(FILES README.md DESTINATION share/doc/OverKey)
 # 測試：只編 core 原始碼，headless 可跑
 enable_testing()
 # test_core 加 src/tui.cpp：PixelCanvas（UTF-8 排版/背景色）的 headless 單元測試
-add_executable(test_core tests/test_core.cpp src/settings.cpp src/map.cpp src/scroll.cpp src/play.cpp src/scores.cpp src/mods.cpp src/replay.cpp src/replay_store.cpp src/ghost.cpp src/calibration.cpp src/hitsounds.cpp src/time_stretch.cpp src/practice.cpp src/favorites.cpp src/collections.cpp src/md5.cpp src/pp.cpp src/rating_tracker.cpp src/library.cpp src/search.cpp src/stats.cpp src/metric_cache.cpp src/tui.cpp src/kitty_gfx.cpp src/frame_pacer.cpp)
+add_executable(test_core tests/test_core.cpp src/settings.cpp src/map.cpp src/scroll.cpp src/play.cpp src/scores.cpp src/mods.cpp src/replay.cpp src/replay_store.cpp src/foreign_replay.cpp src/lzma.cpp src/ghost.cpp src/calibration.cpp src/hitsounds.cpp src/time_stretch.cpp src/practice.cpp src/favorites.cpp src/collections.cpp src/md5.cpp src/pp.cpp src/rating_tracker.cpp src/library.cpp src/search.cpp src/stats.cpp src/metric_cache.cpp src/tui.cpp src/kitty_gfx.cpp src/frame_pacer.cpp)
 target_include_directories(test_core PRIVATE ./include)
 target_link_libraries(test_core PRIVATE Threads::Threads)
 add_test(NAME core COMMAND test_core)

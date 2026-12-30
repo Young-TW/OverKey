@@ -37,6 +37,39 @@ OsuManiaJudge::OsuManiaJudge(const std::vector<ManiaNote>& notes, double overall
                          [](const Object& a, const Object& b) { return a.start < b.start; });
 }
 
+namespace {
+
+double osuComboScore(int result, int combo) {
+    constexpr double kBase[] = {300, 300, 200, 100, 50, 0};
+    return kBase[result] *
+           std::min(std::max(0.5, std::log(static_cast<double>(combo)) / std::log(4.0)),
+                    std::log(400.0) / std::log(4.0));
+}
+
+}  // namespace
+
+void OsuManiaJudge::count(int result) {
+    ++counts_[static_cast<std::size_t>(result)];
+    combo_ = result < kMiss ? combo_ + 1 : 0;
+    maxCombo_ = std::max(maxCombo_, combo_);
+    if (combo_ > 0) comboPortion_ += osuComboScore(result, combo_);
+}
+
+int OsuManiaJudge::totalScore() const {
+    constexpr double kWeights[] = {305, 300, 200, 100, 50, 0};
+    double sum = 0.0, best = 0.0;
+    int total = 0;
+    for (std::size_t i = 0; i < counts_.size(); ++i) {
+        sum += counts_[i] * kWeights[i];
+        total += counts_[i];
+    }
+    if (total == 0) return 0;
+    for (int combo = 1; combo <= total; ++combo) best += osuComboScore(0, combo);
+    const double acc = sum / (total * 305.0);
+    return static_cast<int>(std::lround(150000.0 * comboPortion_ / best +
+                                        850000.0 * std::pow(acc, 2.0 + 2.0 * acc)));
+}
+
 int OsuManiaJudge::resultFor(double offsetMs) const {
     const double off = std::abs(offsetMs);
     for (int i = 0; i <= kMiss; ++i)
@@ -48,14 +81,14 @@ void OsuManiaJudge::judgeHead(Lane& lane, std::size_t i, int result) {
     Object& o = lane.objects[i];
     o.headJudged = true;
     o.headHit = result < kMiss;
-    ++counts_[static_cast<std::size_t>(result)];
+    count(result);
     if (o.headHit) missBefore(lane, o.start);
 }
 
 void OsuManiaJudge::judgeTail(Lane& lane, std::size_t i, int result) {
     Object& o = lane.objects[i];
     o.tailJudged = true;
-    ++counts_[static_cast<std::size_t>(result)];
+    count(result);
     if (result < kMiss) missBefore(lane, o.end);
 }
 
@@ -101,7 +134,10 @@ void OsuManiaJudge::release(int laneIdx, double timeMs) {
         int result = resultFor((timeMs - o.end) / kTailLenience);
         if (result < 4 && (!o.headHit || o.holdBroken)) result = 4;
         if (result != kNone) judgeTail(lane, i, result);
-        if (result >= kMiss) o.holdBroken = true;
+        if (result >= kMiss) {
+            o.holdBroken = true;
+            combo_ = 0;  // 中途放開會斷連，但不算一次判定
+        }
         o.holding = false;
     }
 }
@@ -121,7 +157,7 @@ void OsuManiaJudge::advance(double timeMs) {
 }
 
 QuaverJudge::QuaverJudge(const std::vector<ManiaNote>& notes, double rate) {
-    constexpr float kWindows[6] = {18, 43, 76, 106, 127, 164};
+    constexpr float kWindows[6] = {18, 43, 76, 106, kOkayWindowMs, 164};
     for (std::size_t i = 0; i < windows_.size(); ++i)
         windows_[i] = kWindows[i] * static_cast<float>(rate);
     for (const ManiaNote& n : notes) lanes_[static_cast<std::size_t>(n.column)].notes.push_back(n);
@@ -131,6 +167,27 @@ QuaverJudge::QuaverJudge(const std::vector<ManiaNote>& notes, double rate) {
             [](const ManiaNote& a, const ManiaNote& b) { return a.startTime < b.startTime; });
 }
 
+void QuaverJudge::count(std::size_t result) {
+    constexpr int kScores[] = {100, 50, 25, 10, 5, 0};
+    ++counts_[result];
+    combo_ = result < 5 ? combo_ + 1 : 0;
+    maxCombo_ = std::max(maxCombo_, combo_);
+    // 連擊倍率：每 10 個升一級，最高 15 級；Good 降一級、miss 降兩級
+    multiplier_ += result == 5 ? -20 : (result == 3 ? -10 : 1);
+    multiplier_ = std::clamp(multiplier_, 0, 150);
+    scoreSum_ += kScores[result] + multiplier_ / 10 * 10;
+}
+
+int QuaverJudge::totalScore() const {
+    int total = 0;
+    for (const int c : counts_) total += c;
+    long long best = 0;
+    for (int i = 1; i <= total; ++i) best += 100 + std::min(i, 150) / 10 * 10;
+    return best > 0 ? static_cast<int>(1000000.0 * (static_cast<double>(scoreSum_) /
+                                                    static_cast<double>(best)))
+                    : 0;
+}
+
 void QuaverJudge::press(int laneIdx, double timeMs) {
     advance(timeMs);
     Lane& lane = lanes_[static_cast<std::size_t>(laneIdx)];
@@ -138,7 +195,7 @@ void QuaverJudge::press(int laneIdx, double timeMs) {
     // 剛好晚到 Okay 邊界的音符已選不到（官方用嚴格不等式），必定成為 miss
     while (lane.next < lane.notes.size() &&
            static_cast<float>(lane.notes[lane.next].startTime - now) <= -windows_[4]) {
-        counts_[5] += lane.notes[lane.next].endTime > 0 ? 2 : 1;
+        for (int n = lane.notes[lane.next].endTime > 0 ? 2 : 1; n > 0; --n) count(5);
         ++lane.next;
     }
     if (lane.next >= lane.notes.size()) return;
@@ -147,9 +204,9 @@ void QuaverJudge::press(int laneIdx, double timeMs) {
     for (std::size_t i = 0; i < windows_.size(); ++i) {
         if (static_cast<float>(diff) > windows_[i]) continue;
         ++lane.next;
-        ++counts_[i];
+        count(i);
         if (n.endTime > 0) {
-            if (i == 5) ++counts_[5];  // 太早按掉長押：頭尾都算 miss
+            if (i == 5) count(5);  // 太早按掉長押：頭尾都算 miss
             else lane.heldEnds.push_back(n.endTime);
         }
         return;
@@ -168,7 +225,7 @@ void QuaverJudge::release(int laneIdx, double timeMs) {
         result = std::min<std::size_t>(i, 3);  // 放開沒有 Okay，一律升為 Good
         break;
     }
-    ++counts_[result];
+    count(result);
 }
 
 void QuaverJudge::advance(double timeMs) {
@@ -177,13 +234,13 @@ void QuaverJudge::advance(double timeMs) {
     for (Lane& lane : lanes_) {
         while (lane.next < lane.notes.size() &&
                now > static_cast<float>(lane.notes[lane.next].startTime) + okay) {
-            counts_[5] += lane.notes[lane.next].endTime > 0 ? 2 : 1;
+            for (int n = lane.notes[lane.next].endTime > 0 ? 2 : 1; n > 0; --n) count(5);
             ++lane.next;
         }
         while (!lane.heldEnds.empty() &&
                now > static_cast<float>(lane.heldEnds.front()) +
                          okay * static_cast<float>(kTailLenience)) {
-            ++counts_[3];  // 一直沒放：給 Good
+            count(3);  // 一直沒放：給 Good
             lane.heldEnds.erase(lane.heldEnds.begin());
         }
     }

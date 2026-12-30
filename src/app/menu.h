@@ -18,6 +18,7 @@ inline constexpr int kMenuResult = -4;  // 回放選取譜面的歷史最佳結�
 inline constexpr int kMenuStats = -6;
 inline constexpr int kMenuPractice = -7;
 inline constexpr int kMenuCollections = -8;
+inline constexpr int kMenuForeign = -9;  // osu! / Quaver 的重播
 inline constexpr int kMenuHistory = -5;  // 選取譜面的所有遊玩紀錄
 
 // 回傳 kMenuQuit 等負值，或要遊玩的譜面 index。view 由呼叫端持有，跨場次保留

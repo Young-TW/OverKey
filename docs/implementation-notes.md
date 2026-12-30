@@ -193,6 +193,21 @@ osu!/Quaver feel accurate untouched.
 - `SongClock::seek` must forget the last audio position. Otherwise audio is ignored after a
   backward jump until it passes the old position again.
 
+## osu! and Quaver replays
+
+- The osu!mania judge was checked against 143 real lazer scores: the counts of every recent score
+  without long notes match exactly. With long notes a few tails differ by one step, because replays store
+  whole milliseconds while the tail window is divided by 1.5. The original play was judged on
+  fractional times, so the file cannot reproduce it, not even in osu!.
+- Letting go in the middle of a long note breaks the combo in lazer without adding a judgement.
+- The Quaver judge was checked against `VirtualReplayPlayer` with 72 generated plays (1K-10K, scratch,
+  rates, mods): counts, combo and accuracy agree. Scores can differ by up to 0.05 %, since the
+  order of judgements within one millisecond changes the multiplier.
+- `VirtualReplayPlayer` handles time-outs only at frames, so exported `.qr` files need a frame at every
+  time-out, like the real client writes.
+- Quaver signs a replay with an MD5 over its fields, with the accuracy formatted like C#
+  `float.ToString()` (shortest text that reads back to the same value).
+
 ## Smoke test
 
 `tests/smoke.py` parses only the escape sequences the game emits. A new kind of sequence is reported

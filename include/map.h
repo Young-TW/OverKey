@@ -55,6 +55,7 @@ struct Beatmap {
     std::string audioFilename;  // [General] AudioFilename（相對於 .osu 所在目錄）
     int keyCount = 7;           // 音軌數（[Difficulty] CircleSize）
     bool hasScratch = false;    // 最後一軌是 Quaver 的刮盤軌（不計入 Quaver 難度）
+    bool earlyVersion = false;  // v4 以前的 .osu（時間已加上官方的 24ms 偏移）
     double overallDifficulty = 8.0;  // [Difficulty] OverallDifficulty（.qua 無此欄位，取 8）
     std::vector<ManiaNote> notes;
     std::vector<std::vector<KeySound>> keySounds;  // 一個音符可同時觸發多個

@@ -12,11 +12,13 @@
 #include "calibration.h"
 #include "collections.h"
 #include "favorites.h"
+#include "foreign_replay.h"
 #include "frame_pacer.h"
 #include "ghost.h"
 #include "hitsounds.h"
 #include "kitty_gfx.h"
 #include "library.h"
+#include "lzma.h"
 #include "map.h"
 #include "md5.h"
 #include "metric_cache.h"
@@ -613,6 +615,16 @@ void testMods() {
     for (const ManiaNote& n : m.apply(all, 7).notes) seen[static_cast<std::size_t>(n.column)] = true;
     CHECK(seen[0] && seen[1] && seen[2] && seen[3]);  // 是排列，不會疊軌
     CHECK(m.apply(map, 7).notes[0].column == m.apply(map, 7).notes[0].column);
+    {  // 刮盤軌不隨 Mirror / Random 移動
+        Beatmap scratch;
+        scratch.keyCount = 8;
+        scratch.hasScratch = true;
+        scratch.notes = {{0, 100, -1}, {7, 200, -1}};
+        Mods mirror;
+        mirror.mirror = true;
+        const Beatmap flipped = mirror.apply(scratch, 0);
+        CHECK(flipped.notes[0].column == 6 && flipped.notes[1].column == 7);
+    }
     m = Mods{};
     m.noLongNotes = true;
     m.stepRate(1);
@@ -1184,6 +1196,80 @@ void testCalibration() {
     CHECK(suggestAudioOffset(plays) == 30);
 }
 
+void testForeignReplay() {
+    std::printf("osu! / Quaver replays\n");
+    // 由標準 LZMA 工具壓縮的資料（含重複片段與結束標記）
+    const std::string hex =
+        "5d00008000ffffffffffffffff00181f1f04583114154186868e82b25c495da31657f8d3f983f4839767fffe8f"
+        "4800";
+    std::string packed;
+    for (std::size_t i = 0; i < hex.size(); i += 2)
+        packed += static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16));
+    std::string expected;
+    for (int i = 0; i < 3; ++i)
+        expected += "0|0|0|0,16|1|0|0,17|1|0|0,16|0|0|0,16|1|0|0,17|1|0|0,16|0|0|0,abcabcabcabcabcabc";
+    CHECK(lzmaDecompress(packed) == expected);
+    CHECK(lzmaDecompress(lzmaCompress(expected)) == expected && lzmaDecompress(lzmaCompress("")) == "");
+    std::string bytes;
+    for (unsigned i = 0, x = 1; i < 70000; ++i) {
+        x = x * 1103515245u + 12345u;
+        bytes += static_cast<char>(x >> 16);
+    }
+    CHECK(lzmaDecompress(lzmaCompress(bytes)) == bytes);
+
+    // 匯出後讀回：按鍵、mod 與判定次數一致；損壞的檔案不會當掉
+    for (const bool quaver : {false, true})
+        for (const int keys : {4, 7, 10}) {
+            Beatmap map;
+            map.keyCount = keys;
+            map.notes = generatedChart(keys, 3);
+            Replay play;
+            play.mods.ratePercent = 125;
+            play.mods.mirror = true;
+            for (const ManiaNote& n : play.mods.apply(map, 0).notes) {
+                play.events.push_back({n.startTime + 7.25, n.column, true});
+                play.events.push_back({std::max(n.startTime, n.endTime) + 9.75, n.column, false});
+            }
+            std::stable_sort(play.events.begin(), play.events.end(),
+                             [](const auto& a, const auto& b) { return a.timeMs < b.timeMs; });
+            const ReplayExport data{play, map, std::string(32, 'a'), "\xE7\x8E\xA9\xE5\xAE\xB6", 1790000000};
+            std::string error;
+            const std::string file = quaver ? writeQr(data, error) : writeOsr(data, error);
+            const auto back = quaver ? readQr(file) : readOsr(file);
+            CHECK(back.has_value() && error.empty());
+            if (!back) continue;
+            CHECK(back->mapMd5 == data.mapMd5 && back->player == data.player);
+            CHECK(back->playedAt == data.playedAt && back->unsupported.empty() && back->judgesAlike);
+            CHECK(back->mods.ratePercent == 125 && back->mods.mirror && !back->mods.hidden);
+            int notes = 0, judged = 0;
+            for (const ManiaNote& n : map.notes) notes += n.endTime > 0 ? 2 : 1;
+            for (const int c : back->counts) judged += c;
+            CHECK(judged == notes && back->accuracy() > 95.0);
+            const Replay replay = back->toReplay(map, "hash");
+            CHECK(replay.mapHash == "hash" && replay.events.size() == play.events.size());
+            for (std::size_t cut = 0; cut < file.size(); cut += 97) {
+                const std::string broken = file.substr(0, cut);
+                quaver ? (void)readQr(broken) : (void)readOsr(broken);
+                std::string flipped = file;
+                flipped[cut] = static_cast<char>(~flipped[cut]);
+                quaver ? (void)readQr(flipped) : (void)readOsr(flipped);
+            }
+            play.mods.random = true;
+            CHECK((quaver ? writeQr(data, error) : writeOsr(data, error)).empty() && !error.empty());
+        }
+    {  // 中途放開長押：斷連但不多算判定
+        OsuManiaJudge j({{0, 1000, -1}, {1, 1100, 3000}, {0, 3500, -1}}, 8.0, 1.0);
+        j.press(0, 1000);
+        j.press(1, 1100);
+        j.release(1, 2000);
+        CHECK(j.maxCombo() == 2);
+        j.press(1, 2100);
+        j.release(1, 3000);
+        j.press(0, 3500);
+        CHECK(j.maxCombo() == 2 && j.counts()[4] == 1);
+    }
+}
+
 void testReplayStore() {
     std::printf("replay store\n");
     const std::vector<ReplayFile> files{{"new", 30, 100}, {"old", 10, 100}, {"mid", 20, 100}};
@@ -1631,6 +1717,7 @@ int main() {
     testOfficialDifficulty();
     testRatingTracker();
     testReplay();
+    testForeignReplay();
     testReplayStore();
     testCalibration();
     testPracticeTarget();

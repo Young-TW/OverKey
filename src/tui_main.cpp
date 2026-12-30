@@ -6,6 +6,7 @@
 
 #include "app/collections_screen.h"
 #include "app/entry.h"
+#include "app/foreign_screen.h"
 #include "app/history_screen.h"
 #include "app/menu.h"
 #include "app/play_screen.h"
@@ -113,6 +114,12 @@ int main(int argc, char* argv[]) {
                 runCollections(term, entries, selected, mapsDir, collections, view.collection);
                 continue;
             }
+            if (choice == kMenuForeign) {
+                int row = 0;
+                while (const auto choice = runForeignReplays(term, entries, kReplayDir, row))
+                    playSong(term, choice->entry, settings, hit, scores, mods, &choice->replay);
+                continue;
+            }
             if (choice == kMenuStats) {
                 runStats(term, entries, scores);
                 continue;
@@ -131,7 +138,7 @@ int main(int argc, char* argv[]) {
             if (choice == kMenuHistory) {
                 const Entry entry = entries[selected];
                 int play = -1;
-                while (runHistory(term, entry, scores, play)) {
+                while (runHistory(term, entry, scores, settings.playerName, play)) {
                     const ScoreRecord rec = scores.history(entry.hash)[play];
                     if (const auto replay = Replay::load(fs::path(kReplayDir) / rec.replay))
                         playSong(term, entry, settings, hit, scores, mods, &*replay);

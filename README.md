@@ -91,6 +91,10 @@ and `.qua` formats.
 - **Replays**: every finished play is saved to `replays/` (a few KB each). Press `w` in the
   history to watch it (pause, seek and change speed; the pressed keys light up), `d` to delete it. When the folder passes the *Replay storage* limit
   (200 MB by default) the oldest ones are removed; replays of your best plays are always kept.
+- **osu! and Quaver replays**: put `.osr` (osu!mania) or `.qr` files in `replays/` and press `i`
+  to watch them. `e` in the history exports a play to `replays/exported/` in the format of the
+  game the map belongs to; `playerName` in `overkey.cfg` sets the name in it. Random lanes cannot
+  be exchanged, since every game shuffles differently.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
   under a hash of the map file, so moving or renaming folders loses nothing. Older score
   files are converted on first launch (the original is kept as `.bak`).
@@ -215,7 +219,8 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Key-count filter (in menu) | `1`–`9`, `0` = 10K |
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
-| Play history (in menu) | `h`, then `Enter` details / `w` watch replay / `d` delete replay |
+| Play history (in menu) | `h`, then `Enter` details / `w` watch replay / `e` export / `d` delete replay |
+| osu! and Quaver replays (in menu) | `i`, then `Enter` watch |
 | Watching a replay | `Space` pause / `←` `→` 5 s / `h` `l` 30 s / `↑` `↓` speed 0.25x–4x |
 | Statistics (in menu) | `t`, then `←` `→` key count |
 | Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate / `t` `g` target; while playing `↑` `↓` rate / `←` `→` start or end here |
@@ -258,6 +263,7 @@ include/hitsounds.h, src/hitsounds.cpp  sample files of each note
 include/time_stretch.h, src/time_stretch.cpp  changes speed without changing pitch
 include/ghost.h, src/ghost.cpp    score of a replay over time
 include/collections.h, src/collections.cpp  named groups of maps, osu! collection.db
+include/foreign_replay.h, src/foreign_replay.cpp  .osr and .qr files (with lzma, md5, binary_io)
 include/practice.h, src/practice.cpp  practice section selection
 include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
 include/stats.h, src/stats.cpp    statistics across all plays

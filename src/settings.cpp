@@ -30,7 +30,9 @@ Settings loadSettings(const std::filesystem::path& file) {
         const std::string val = trim(line.substr(pos + 1));
         if (val.empty()) continue;
         try {
-            if (key == "audioOffsetMs") {
+            if (key == "playerName") {
+                s.playerName = val;
+            } else if (key == "audioOffsetMs") {
                 s.audioOffsetMs = std::stoi(val);
             } else if (key == "autoOffset") {
                 s.autoOffset = std::stoi(val) != 0;
@@ -93,6 +95,7 @@ Settings loadSettings(const std::filesystem::path& file) {
 void saveSettings(const Settings& s, const std::filesystem::path& file) {
     std::ofstream out(file, std::ios::trunc);
     if (!out.is_open()) return;
+    out << "playerName=" << s.playerName << "\n";
     out << "audioOffsetMs=" << s.audioOffsetMs << "\n";
     out << "autoOffset=" << (s.autoOffset ? 1 : 0) << "\n";
     out << "visualOffsetMs=" << s.visualOffsetMs << "\n";

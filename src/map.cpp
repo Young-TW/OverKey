@@ -91,6 +91,65 @@ void parseOsuTimingPoint(const std::string& line, Beatmap& map) {
     else if (beat > 0.0) map.timingPoints.push_back({time, std::clamp(beat, 6.0, 60000.0)});
 }
 
+// osu 的取樣設定：時間點提供預設值，音符可個別覆寫
+struct SamplePoint {
+    double time;
+    int set, index, volume;
+};
+
+int toInt(const std::string& s, int fallback) {
+    try {
+        return std::stoi(s);
+    } catch (...) {
+        return fallback;
+    }
+}
+
+std::vector<std::string> split(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    std::stringstream ss(s);
+    for (std::string tok; std::getline(ss, tok, sep);) out.push_back(trim(tok));
+    return out;
+}
+
+int sampleSetOf(const std::string& name) {
+    return name == "Soft" ? 2 : (name == "Drum" ? 3 : 1);
+}
+
+// hitSample 為 "normalSet:additionSet:index:volume:filename"，各欄 0 或空白 = 沿用時間點
+NoteSound parseHitSample(int additions, const std::string& hitSample, const SamplePoint& point,
+                         int defaultSet, Beatmap& map) {
+    const std::vector<std::string> f = split(hitSample, ':');
+    auto field = [&](std::size_t i) { return i < f.size() ? toInt(f[i], 0) : 0; };
+    auto pick = [](int own, int inherited) { return own > 0 ? own : inherited; };
+    NoteSound s;
+    s.additions = additions & (NoteSound::kWhistle | NoteSound::kFinish | NoteSound::kClap);
+    s.normalSet = pick(field(0), pick(point.set, defaultSet));
+    s.additionSet = pick(field(1), s.normalSet);
+    s.index = pick(field(2), point.index);
+    s.volume = std::clamp(pick(field(3), point.volume), 5, 100);
+    if (f.size() > 4 && !f[4].empty()) {
+        s.keySounds = static_cast<int>(map.keySounds.size());
+        map.keySounds.push_back({{f[4], s.volume}});
+    }
+    return s;
+}
+
+// Quaver 的 "Normal, Whistle, Clap"
+int quaAdditions(const std::string& v) {
+    int bits = 0;
+    if (v.find("Whistle") != std::string::npos) bits |= NoteSound::kWhistle;
+    if (v.find("Finish") != std::string::npos) bits |= NoteSound::kFinish;
+    if (v.find("Clap") != std::string::npos) bits |= NoteSound::kClap;
+    return bits;
+}
+
+// 清單項目（"- " 開頭）的縮排；不是清單項目回傳 -1
+int listIndent(const std::string& raw) {
+    const auto at = raw.find_first_not_of(' ');
+    return at != std::string::npos && raw[at] == '-' ? static_cast<int>(at) : -1;
+}
+
 // Quaver 的 TimingPoints / SliderVelocities 清單（只在頂層；TimingGroups 內的不支援）。
 // Quaver 省略值為 0 的欄位，因此預設皆為 0。
 class QuaScrollParser {
@@ -149,11 +208,28 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
     bool active = false;
     int start = 0, lane = -1, end = -1;
     bool mine = false;  // 地雷是「不可按」的物件，本遊戲不支援，略過
+    int additions = 0;
+    int objectIndent = -1;  // 音符清單的縮排；更深的清單是音符內的 KeySounds
+    std::vector<std::pair<int, int>> keys;  // 目前音符的 KeySounds：取樣編號（1 起算）、音量
+    std::vector<std::string> samples;       // CustomAudioSamples 的檔名
+    bool inSamples = false;
     auto flush = [&] {
         if (active && lane >= 1 && !mine) {
             const int k = keyCount > 0 ? keyCount : 4;
-            map.notes.push_back({std::clamp(lane - 1, 0, k - 1), start, end});
+            NoteSound sound;
+            sound.additions = additions;
+            std::vector<KeySound> group;
+            for (const auto& [sample, volume] : keys)
+                if (sample >= 1 && sample <= static_cast<int>(samples.size()))
+                    group.push_back({samples[static_cast<std::size_t>(sample - 1)], volume});
+            if (!group.empty()) {
+                sound.keySounds = static_cast<int>(map.keySounds.size());
+                map.keySounds.push_back(std::move(group));
+            }
+            map.notes.push_back({std::clamp(lane - 1, 0, k - 1), start, end, sound});
         }
+        additions = 0;
+        keys.clear();
         active = false;
         mine = false;
         start = 0;  // Quaver 省略值為 0 的欄位
@@ -173,15 +249,26 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
             else if (t.rfind("Mode:", 0) == 0) keyCount = quaKeyCount(keyValue(t));
             else if (isScratchLine(t)) ++keyCount;
             scroll.topKey(t);
+            inSamples = t.rfind("CustomAudioSamples:", 0) == 0;
             inHit = (t.rfind("HitObjects:", 0) == 0);
             continue;
         }
         std::string t = trim(line);
         if (!inHit) {
             scroll.line(t);
+            if (inSamples) {
+                if (t.rfind("- ", 0) == 0) t = trim(t.substr(1));
+                if (t.rfind("Path:", 0) == 0) samples.push_back(stripQuotes(keyValue(t)));
+            }
             continue;
         }
-        if (t.rfind("- ", 0) == 0 || t == "-") {  // 新的 hit object
+        const int indent = listIndent(line);
+        if (objectIndent < 0) objectIndent = indent;
+        if (indent > objectIndent) {  // KeySounds 的一項
+            keys.push_back({0, 100});
+            t = trim(t.substr(1));
+        }
+        if (indent >= 0 && indent <= objectIndent) {  // 新的 hit object
             flush();
             active = true;
             t = trim(t.substr(1));
@@ -192,6 +279,12 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
             try { start = std::stoi(keyValue(t)); } catch (...) {}
         } else if (t.rfind("Lane:", 0) == 0) {
             try { lane = std::stoi(keyValue(t)); } catch (...) {}
+        } else if (t.rfind("HitSound:", 0) == 0) {
+            additions = quaAdditions(keyValue(t));
+        } else if (t.rfind("Sample:", 0) == 0 && !keys.empty()) {
+            keys.back().first = toInt(keyValue(t), 0);
+        } else if (t.rfind("Volume:", 0) == 0 && !keys.empty()) {
+            keys.back().second = std::clamp(toInt(keyValue(t), 100), 0, 100);
         } else if (t.rfind("EndTime:", 0) == 0) {
             try { end = std::stoi(keyValue(t)); } catch (...) {}
         } else if (isMineLine(t)) {
@@ -215,6 +308,7 @@ BeatmapInfo loadBeatmapInfoQua(const std::filesystem::path& filename) {
     bool inHit = false;
     bool active = false;
     int start = 0, end = -1;
+    int objectIndent = -1;
     bool mine = false;
     auto flush = [&] {
         if (active && !mine) {
@@ -249,7 +343,9 @@ BeatmapInfo loadBeatmapInfoQua(const std::filesystem::path& filename) {
         }
         if (!inHit) continue;
         std::string t = trim(line);
-        if (t.rfind("- ", 0) == 0 || t == "-") {
+        const int indent = listIndent(line);
+        if (objectIndent < 0) objectIndent = indent;
+        if (indent >= 0 && indent <= objectIndent) {  // 更深的清單是 KeySounds，不是音符
             flush();
             active = true;
             t = trim(t.substr(1));
@@ -302,6 +398,9 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
     std::string line;
     std::string section;  // 目前所在的 [Section]
     int keyCount = 0;
+    int defaultSet = 1;   // [General] SampleSet
+    std::vector<SamplePoint> samplePoints;
+    std::vector<std::pair<int, std::string>> hitSamples;  // 各音符的附加音效與 hitSample
 
     while (std::getline(file, line)) {
         const std::string trimmed = trim(line);
@@ -316,6 +415,8 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
         if (section == "[General]") {
             if (trimmed.rfind("AudioFilename", 0) == 0) {
                 map.audioFilename = keyValue(trimmed);
+            } else if (trimmed.rfind("SampleSet:", 0) == 0) {
+                defaultSet = sampleSetOf(keyValue(trimmed));
             }
         } else if (section == "[Metadata]") {
             if (trimmed.rfind("Title:", 0) == 0) {
@@ -332,6 +433,9 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
             }
         } else if (section == "[TimingPoints]") {
             parseOsuTimingPoint(trimmed, map);
+            if (const auto f = split(trimmed, ','); f.size() >= 6)
+                samplePoints.push_back(
+                    {toDouble(f[0], 0.0), toInt(f[3], 0), toInt(f[4], 0), toInt(f[5], 100)});
         } else if (section == "[HitObjects]") {
             std::stringstream ss(trimmed);
             std::string token;
@@ -347,9 +451,11 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
             int endTime = -1;  // 預設為普通 Note
 
             // type 第 7 bit (128) 代表 mania 長押；長押的結束時間在 tokens[5] 的 ':' 前
+            std::string hitSample = tokens.size() > 5 ? tokens[5] : "";
             if ((type & 128) && tokens.size() > 5) {
-                const std::string& extra = tokens[5];
-                endTime = std::stoi(extra.substr(0, extra.find(':')));
+                const auto colon = hitSample.find(':');
+                endTime = std::stoi(hitSample.substr(0, colon));
+                hitSample = colon == std::string::npos ? "" : hitSample.substr(colon + 1);
             }
 
             // x 值依鍵數對應到音軌，clamp 避免邊界（x==512）越界
@@ -357,11 +463,25 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
             const int column = std::clamp((x * k) / 512, 0, k - 1);
 
             map.notes.push_back({column, time, endTime});
+            hitSamples.push_back({toInt(tokens[4], 0), hitSample});
         }
     }
 
     if (keyCount > 0) map.keyCount = keyCount;
     sortScrollData(map);
+    std::stable_sort(samplePoints.begin(), samplePoints.end(),
+                     [](const SamplePoint& a, const SamplePoint& b) { return a.time < b.time; });
+    constexpr double kLeniencyMs = 5.0;  // 官方容許時間點略晚於音符
+    for (std::size_t i = 0; i < map.notes.size(); ++i) {
+        SamplePoint point{0.0, 0, 0, 100};
+        const auto after = std::upper_bound(
+            samplePoints.begin(), samplePoints.end(), map.notes[i].startTime + kLeniencyMs,
+            [](double t, const SamplePoint& p) { return t < p.time; });
+        if (after != samplePoints.begin()) point = *(after - 1);
+        else if (!samplePoints.empty()) point = samplePoints.front();
+        map.notes[i].sound = parseHitSample(hitSamples[i].first, hitSamples[i].second, point,
+                                            defaultSet, map);
+    }
     return map;
 }
 

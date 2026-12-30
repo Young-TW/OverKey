@@ -10,6 +10,7 @@
 #include "calibration.h"
 #include "favorites.h"
 #include "frame_pacer.h"
+#include "hitsounds.h"
 #include "kitty_gfx.h"
 #include "library.h"
 #include "map.h"
@@ -175,6 +176,64 @@ Judgment judgeTapAt(int noteTime, double pressTime) {
     auto ev = s.drainEvents();
     if (ev.empty()) return Judgment::Miss;  // 視窗外不產生命中事件
     return ev[0].judgment;
+}
+
+void testHitSounds() {
+    std::printf("hit sounds\n");
+    const fs::path dir = fs::temp_directory_path() / "overkey_test" / "hitsounds";
+    fs::create_directories(dir / "keys");
+    for (const char* f : {"soft-hitnormal.wav", "soft-hitnormal2.wav", "Drum-HitClap2.OGG",
+                          "keys/Piano.wav", "guitar.ogg"})
+        std::ofstream(dir / f) << "x";
+    {
+        std::ofstream f(dir / "a.osu");
+        f << "osu file format v14\n[General]\nSampleSet: Soft\nMode: 3\n[Difficulty]\nCircleSize:4\n"
+             "[TimingPoints]\n0,500,4,0,1,60,1,0\n1004,-100,4,2,2,40,0,0\n[HitObjects]\n"
+             "64,192,100,1,0,0:0:0:0:\n"
+             "64,192,1000,1,8,0:3:0:0:\n"                     // 時間點晚 4ms 仍套用
+             "64,192,1200,1,2,0:0:0:80:keys\\piano.wav\n"
+             "64,192,1400,128,0,1800:0:0:0:30:guitar.wav\n"  // 副檔名不符
+             "64,192,2000,1,0,1:0:0:0:\n"                     // 譜包沒有的取樣
+             "64,192,2200,1,0\n";                             // 沒有 hitSample 欄位
+    }
+    const Beatmap m = loadBeatmap(dir / "a.osu");
+    CHECK(m.notes.size() == 6);
+    if (m.notes.size() != 6) return;
+    CHECK(m.notes[3].endTime == 1800);
+    const SampleFolder folder{dir};
+    auto name = [](const HitSample& s) { return s.path.filename().string(); };
+    auto head = folder.head(m.notes[0].sound, m);
+    CHECK(head.size() == 1 && name(head[0]) == "soft-hitnormal.wav" && head[0].volume == 60);
+    head = folder.head(m.notes[1].sound, m);
+    CHECK(head.size() == 2 && name(head[0]) == "soft-hitnormal2.wav" && head[0].volume == 40);
+    CHECK(head.size() == 2 && name(head[1]) == "Drum-HitClap2.OGG");
+    head = folder.head(m.notes[2].sound, m);
+    CHECK(head.size() == 1 && name(head[0]) == "Piano.wav" && head[0].volume == 80);
+    head = folder.head(m.notes[3].sound, m);
+    CHECK(head.size() == 1 && name(head[0]) == "guitar.ogg" && head[0].volume == 30);
+    CHECK(folder.tail(m.notes[3].sound).empty());
+    head = folder.head(m.notes[4].sound, m);
+    CHECK(head.size() == 1 && name(head[0]) == "soft-hitnormal.wav");
+    CHECK(folder.head(m.notes[5].sound, m).size() == 1);
+
+    {
+        std::ofstream f(dir / "a.qua");
+        f << "Mode: Keys4\nCustomAudioSamples:\n- Path: guitar.ogg\n  UnaffectedByRate: false\n"
+             "- Path: keys/piano.wav\nHitObjects:\n"
+             "- StartTime: 100\n  Lane: 1\n  HitSound: Normal, Clap\n  KeySounds: []\n"
+             "- StartTime: 200\n  Lane: 2\n  KeySounds:\n  - Sample: 2\n    Volume: 70\n"
+             "  - Sample: 1\n    Volume: 50\n"
+             "- StartTime: 300\n  Lane: 3\n  EndTime: 400\n  KeySounds: []\n";
+    }
+    const Beatmap q = loadBeatmap(dir / "a.qua");
+    CHECK(q.notes.size() == 3 && loadBeatmapInfo(dir / "a.qua").noteCount == 3);
+    if (q.notes.size() != 3) return;
+    CHECK(q.notes[0].sound.additions == NoteSound::kClap && q.notes[0].sound.keySounds < 0);
+    head = folder.head(q.notes[1].sound, q);
+    CHECK(head.size() == 2 && name(head[0]) == "Piano.wav" && head[0].volume == 70);
+    CHECK(head.size() == 2 && name(head[1]) == "guitar.ogg" && head[1].volume == 50);
+    CHECK(q.notes[2].column == 2 && q.notes[2].endTime == 400);
+    CHECK(SampleFolder{dir / "keys"}.head(q.notes[0].sound, q)[0].path.empty());  // 內建打擊聲
 }
 
 void testJudgmentTiers() {
@@ -1326,6 +1385,7 @@ int main() {
 
     testMapParsing();
     testQuaParsing();
+    testHitSounds();
     testJudgmentTiers();
     testHitEventError();
     testRateWindows();

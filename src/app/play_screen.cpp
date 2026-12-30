@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
-#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -13,6 +12,7 @@
 #include "fps_meter.h"
 #include "frame_pacer.h"
 #include "graphics.h"
+#include "hit_sound_bank.h"
 #include "note_renderer.h"
 #include "play_hud.h"
 #include "play_result.h"
@@ -91,7 +91,7 @@ private:
     void tickClock(double dtMs);
     void update();
     void feed(const ReplayEvent& e);
-    void playHits(bool anyHit);
+    void playAutoHits();
     void finishPlay();
     void restart();
     void jumpTo(double targetMs);  // 跳到歌曲的指定時間（跳過前奏、練習段落起點）
@@ -131,8 +131,7 @@ private:
     bool recorded_ = false;  // 是否已提交本局成績
 
     MusicRes music_;
-    std::optional<SoundRes> packHit_;
-    Sound hitSound_;
+    HitSoundBank hitSounds_;
 
     SongClock clock_{kLeadInMs};
     bool musicStarted_ = false;
@@ -148,7 +147,12 @@ private:
     std::vector<ReplayEvent> script_;  // 重播，或 auto-play 依譜面產生
     std::size_t nextScripted_ = 0;
     // auto-play 的打擊聲提前送出，使發聲時刻正好落在音符上（頭與長押尾各一聲）
-    std::vector<double> autoHits_;
+    struct AutoHit {
+        double timeMs;
+        std::size_t note;
+        bool tail;
+    };
+    std::vector<AutoHit> autoHits_;
     std::size_t nextAutoHit_ = 0;
     Replay recording_;  // 本局的按鍵紀錄
     double judgedUntilMs_ = -kLeadInMs;
@@ -196,18 +200,12 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
       positions_(session_.notes(), prepared_.scroll),
       prevBest_(scores.best(entry.hash, mods.scoreGroup())),
       music_((entry.path.parent_path() / map_.audioFilename).string().c_str()),
-      hitSound_(hit),
+      hitSounds_(entry.path.parent_path(), map_, session_.notes(), hit, settings),
       canvas_(term.cols(), term.rows()) {
     if (music_.valid()) {
         SetMusicVolume(music_.get(), settings.musicVolume);
         SetMusicPitch(music_.get(), static_cast<float>(rate_));  // 改播放速度（音高一起變）
     }
-    // 譜包自帶打擊取樣優先，否則用傳入的合成音
-    if (const fs::path p = findHitSound(entry.path.parent_path()); !p.empty()) {
-        packHit_.emplace(p.string().c_str());
-        if (packHit_->valid()) hitSound_ = packHit_->get();
-    }
-    SetSoundVolume(hitSound_, settings.effectVolume);
     clockRate_ = rate_;
     clock_.setRate(clockRate_);
 
@@ -225,7 +223,14 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
         script_ = replay->events;
     } else if (mods.autoPlay) {
         script_ = autoPlayScript(map_);
-        for (const ReplayEvent& e : script_) autoHits_.push_back(e.timeMs);
+        const auto& notes = session_.notes();
+        for (std::size_t i = 0; i < notes.size(); ++i) {
+            autoHits_.push_back({static_cast<double>(notes[i].startTime), i, false});
+            if (notes[i].endTime > 0)
+                autoHits_.push_back({static_cast<double>(notes[i].endTime), i, true});
+        }
+        std::sort(autoHits_.begin(), autoHits_.end(),
+                  [](const AutoHit& a, const AutoHit& b) { return a.timeMs < b.timeMs; });
     }
     recording_.mapHash = entry.hash;
     recording_.mods = mods;
@@ -436,16 +441,13 @@ void PlayScreen::tickClock(double dtMs) {
     songTimeMs_ = clock_.timeMs() + offset_;
 }
 
-void PlayScreen::playHits(bool anyHit) {
-    if (mods_.autoPlay) {
-        anyHit = false;
-        const double now = clock_.timeMs();
-        for (; nextAutoHit_ < autoHits_.size() &&
-               autoHits_[nextAutoHit_] <= now + audioLatencyMs_;
-             ++nextAutoHit_)
-            if (autoHits_[nextAutoHit_] >= now) anyHit = true;  // 跳過前奏時不補發
+void PlayScreen::playAutoHits() {
+    const double now = clock_.timeMs();
+    for (; nextAutoHit_ < autoHits_.size(); ++nextAutoHit_) {
+        const AutoHit& hit = autoHits_[nextAutoHit_];
+        if (hit.timeMs > now + audioLatencyMs_) break;
+        if (hit.timeMs >= now) hitSounds_.play(hit.note, hit.tail);  // 跳過前奏時不補發
     }
-    if (anyHit) PlaySound(hitSound_);
 }
 
 void PlayScreen::update() {
@@ -456,15 +458,14 @@ void PlayScreen::update() {
     session_.advance(songTimeMs_);
     rating_.advance(songTimeMs_);
     judgedUntilMs_ = std::max(judgedUntilMs_, songTimeMs_);
-    bool anyHit = false;
     for (const auto& ev : session_.drainEvents()) {
         flashAt_[ev.lane] = frameStart_;  // 命中閃光
         flashJ_[ev.lane] = ev.judgment;
         errMarks_.push_back({ev.errMs, ev.judgment, frameStart_});
         if (errMarks_.size() > kMaxErrMarks) errMarks_.pop_front();
-        anyHit = true;
+        if (!mods_.autoPlay) hitSounds_.play(ev.note, ev.tail);
     }
-    playHits(anyHit);
+    if (mods_.autoPlay) playAutoHits();
     if (practice_ && songTimeMs_ >= loopEndMs_) {
         ++loops_;
         lastLoopAcc_ = session_.accuracy();

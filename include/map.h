@@ -5,10 +5,28 @@
 #include <filesystem>
 #include <vector>
 
+// 音符的打擊聲資訊；對應到檔案見 hitsounds.h
+struct NoteSound {
+    static constexpr int kWhistle = 2, kFinish = 4, kClap = 8;
+    int additions = 0;     // 主打擊聲之外附加的音效（位元組合）
+    int normalSet = 1;     // 1=normal 2=soft 3=drum
+    int additionSet = 1;
+    int index = 0;         // 譜包內的取樣編號；0 = 不使用譜包的取樣
+    int volume = 100;      // 百分比
+    int keySounds = -1;    // Beatmap::keySounds 的索引；-1 = 無
+};
+
+// 音符專屬的取樣檔（相對於譜面資料夾）
+struct KeySound {
+    std::string file;
+    int volume = 100;
+};
+
 struct ManiaNote {
     int column;  // 音軌 (0-6)
     int startTime;
     int endTime; // 若為長押則有值，否則為 -1
+    NoteSound sound{};
 };
 
 struct TimingPoint {
@@ -26,6 +44,7 @@ struct Beatmap {
     int keyCount = 7;           // 音軌數（[Difficulty] CircleSize）
     double overallDifficulty = 8.0;  // [Difficulty] OverallDifficulty（.qua 無此欄位，取 8）
     std::vector<ManiaNote> notes;
+    std::vector<std::vector<KeySound>> keySounds;  // 一個音符可同時觸發多個
 
     // 變速資料，依時間排序；換算見 ScrollMap
     std::vector<TimingPoint> timingPoints;

@@ -102,7 +102,8 @@ void PlaySession::press(int lane, double songTimeMs) {
 
     const Judgment headJ = judgeByError(bestAbs);
     addJudgment(lane, headJ);
-    if (headJ != Judgment::Miss) events_.push_back({lane, headJ, err / rules_.rate});
+    if (headJ != Judgment::Miss) 
+        events_.push_back({lane, headJ, err / rules_.rate, static_cast<std::size_t>(best), false});
 
     if (notes_[best].endTime > 0) {
         state_[best] = NoteState::Holding;  // 長押：開始按住，尾部待判
@@ -128,7 +129,8 @@ void PlaySession::release(int lane, double songTimeMs) {
         recordError(lane, err);
         const Judgment tailJ = judgeByError(std::abs(err) / lenience);
         addJudgment(lane, tailJ);
-        if (tailJ != Judgment::Miss) events_.push_back({lane, tailJ, err / rules_.rate});
+        if (tailJ != Judgment::Miss) 
+            events_.push_back({lane, tailJ, err / rules_.rate, static_cast<std::size_t>(idx), true});
     }
 }
 
@@ -156,7 +158,7 @@ void PlaySession::advance(double songTimeMs) {
                     state_[i] = NoteState::Done;
                     holding_[n.column] = -1;
                     addJudgment(n.column, Judgment::Perfect);
-                    events_.push_back({n.column, Judgment::Perfect, 0.0});
+                    events_.push_back({n.column, Judgment::Perfect, 0.0, i, true});
                 }
                 break;
             case NoteState::Done:

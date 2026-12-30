@@ -30,6 +30,8 @@ and `.qua` formats.
   the star rating of the map up to now, Quaver rating uses the whole map's difficulty.
 - **Long notes**: hold through the end by default, or turn on *LN release* in the mod menu to
   be judged on when you let go.
+- **Map hit sounds**: each note plays the samples its map assigns to it, from osu! hit sounds
+  and per-note files or Quaver key sounds. Turn it off in the settings for one sound.
 - **Scroll velocity**: follows the map's SV and BPM changes in both formats, including stops
   and Quaver's reverse scrolling (Quaver timing groups are not supported). Turn it off in
   the settings for constant speed.
@@ -241,6 +243,7 @@ include/scores.h, src/scores.cpp  play history file, bests per map / rate / rule
 include/replay.h, src/replay.cpp  input recording
 include/replay_store.h, src/replay_store.cpp  replay folder size limit
 include/calibration.h, src/calibration.cpp  audio offset from recent plays
+include/hitsounds.h, src/hitsounds.cpp  sample files of each note
 include/practice.h, src/practice.cpp  practice section selection
 include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
 include/stats.h, src/stats.cpp    statistics across all plays

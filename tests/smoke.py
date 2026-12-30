@@ -493,10 +493,10 @@ def test_settings(game, work):
     game.see("Audio offset")
     game.press(RIGHT)
     game.see("+5 ms")
-    game.press(*[DOWN] * 9, ENTER, *"12ab3f")  # 外側軌道的顏色
+    game.press(*[DOWN] * 10, ENTER, *"12ab3f")  # 外側軌道的顏色
     game.see("12AB3F")
     game.see("Custom")
-    game.press(*[UP] * 9)
+    game.press(*[UP] * 10)
     game.press(UP)  # 環狀移到最後一個鍵位，須捲動才看得到
     game.see("4K KEYBINDS")
     game.wait(lambda s: re.search(r"> 4 +K", s.text()), "the last key binding")

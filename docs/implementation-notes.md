@@ -176,6 +176,29 @@ osu!/Quaver feel accurate untouched.
 - **Generate sprites at the exact pixel size and fill transparent pixels with the
   note colour.** Scaled, transparent-black pixels bleed a dark fringe.
 
+## Text above images
+
+- Kitty images cover text by default (`z` >= 0). While the pause menu is open the round notes are
+  placed with `z=-1`, which draws them under text but above cell backgrounds.
+- `drawBigLabel` therefore writes `█▀▄` as *text*. `drawBigText` uses the pixel layer, which any
+  text in the same cell replaces, and whose top-aligned cells are painted with the background
+  colour, so an image would cover them.
+
+## Replay playback
+
+- Seeking rebuilds the session and feeds every event up to the target. That gives exactly the
+  state normal playback reaches, and costs far less than keeping snapshots.
+- Playback speed changes the clock and the music, never event times, so the result is the same at
+  any speed. Offsets are real milliseconds and scale with it.
+- `SongClock::seek` must forget the last audio position. Otherwise audio is ignored after a
+  backward jump until it passes the old position again.
+
+## Smoke test
+
+`tests/smoke.py` parses only the escape sequences the game emits. A new kind of sequence is reported
+as an error: teach `Screen` about it. For half a second after a resize, positions are not checked,
+because frames for the old size may still be in the pipe.
+
 ## Music stop/retry quirk
 
 `StopMusicStream` on a **paused** stream doesn't rewind — resume first, then

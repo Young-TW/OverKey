@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,7 @@
 #endif
 
 #include "miniaudio.h"
+#include "time_stretch.h"
 #include "stb_image.h"
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
@@ -94,16 +96,65 @@ double estimatePipelineMs(ma_device* d) {
 }
 
 // 一段已解碼、可播放的音訊：PCM 由本物件持有，audio_buffer 參照它、sound 掛在引擎上。
+// 把 TimeStretch 包成 miniaudio 資料來源。全部在音訊執行緒讀取與尋址；其他執行緒只
+// 透過 atomic 設定速度、讀取位置
+struct StretchSource {
+    ma_data_source_base base;  // 必須是第一個成員
+    std::unique_ptr<TimeStretch> stretch;
+    ma_uint32 sampleRate = 0, channels = 0;
+    ma_uint64 frameCount = 0;
+    std::atomic<double> speed{1.0};
+    std::atomic<double> position{0.0};
+};
+
+StretchSource* stretchOf(ma_data_source* ds) { return static_cast<StretchSource*>(ds); }
+
+const ma_data_source_vtable kStretchVtable = {
+    [](ma_data_source* ds, void* out, ma_uint64 count, ma_uint64* read) -> ma_result {
+        StretchSource* s = stretchOf(ds);
+        s->stretch->setSpeed(s->speed);
+        const std::size_t n =
+            s->stretch->read(static_cast<std::int16_t*>(out), static_cast<std::size_t>(count));
+        s->position = s->stretch->position();
+        if (read) *read = n;
+        return n == 0 ? MA_AT_END : MA_SUCCESS;
+    },
+    [](ma_data_source* ds, ma_uint64 frame) -> ma_result {
+        StretchSource* s = stretchOf(ds);
+        s->stretch->seek(static_cast<double>(frame));
+        s->position = s->stretch->position();
+        return MA_SUCCESS;
+    },
+    [](ma_data_source* ds, ma_format* format, ma_uint32* channels, ma_uint32* rate,
+       ma_channel* map, size_t mapCap) -> ma_result {
+        const StretchSource* s = stretchOf(ds);
+        if (format) *format = ma_format_s16;
+        if (channels) *channels = s->channels;
+        if (rate) *rate = s->sampleRate;
+        if (map) ma_channel_map_init_standard(ma_standard_channel_map_default, map, mapCap, s->channels);
+        return MA_SUCCESS;
+    },
+    [](ma_data_source* ds, ma_uint64* cursor) -> ma_result {
+        *cursor = static_cast<ma_uint64>(stretchOf(ds)->position.load());
+        return MA_SUCCESS;
+    },
+    [](ma_data_source* ds, ma_uint64* length) -> ma_result {
+        *length = stretchOf(ds)->frameCount;
+        return MA_SUCCESS;
+    },
+    nullptr, 0};
+
 struct Clip {
     std::vector<short> pcm;  // 交錯 s16
     ma_uint32 sampleRate = 0;
     ma_uint32 channels = 0;
     ma_uint64 frameCount = 0;
     ma_audio_buffer buffer{};
+    std::unique_ptr<StretchSource> stretch;  // 音樂用；短音效直接播放 buffer
     ma_sound sound{};
     bool bufferOk = false;
     bool soundOk = false;
-    float pitch = 1.0f;
+    float pitch = 1.0f;  // 歌曲時間相對實際時間的速度
 };
 
 // ---- 音訊時間軸 ----
@@ -307,7 +358,7 @@ bool decodeWithVorbis(const char* path, std::vector<short>& out, ma_uint32& sr, 
 }
 
 // 由已解碼 PCM 建立可播放 Clip（掛上引擎）。失敗回 nullptr。
-Clip* makeClip(std::vector<short>&& pcm, ma_uint32 sr, ma_uint32 ch) {
+Clip* makeClip(std::vector<short>&& pcm, ma_uint32 sr, ma_uint32 ch, bool music) {
     if (!g_engineReady || pcm.empty() || ch == 0) return nullptr;
     Clip* c = new Clip();
     c->pcm = std::move(pcm);
@@ -324,7 +375,21 @@ Clip* makeClip(std::vector<short>&& pcm, ma_uint32 sr, ma_uint32 ch) {
     }
     c->bufferOk = true;
 
-    if (ma_sound_init_from_data_source(&g_engine, &c->buffer, 0, nullptr, &c->sound) !=
+    ma_data_source* source = &c->buffer;
+    if (music) {
+        c->stretch = std::make_unique<StretchSource>();
+        ma_data_source_config cfg = ma_data_source_config_init();
+        cfg.vtable = &kStretchVtable;
+        ma_data_source_init(&cfg, &c->stretch->base);
+        c->stretch->stretch = std::make_unique<TimeStretch>(
+            c->pcm.data(), static_cast<std::size_t>(c->frameCount), static_cast<int>(ch),
+            static_cast<int>(sr));
+        c->stretch->sampleRate = sr;
+        c->stretch->channels = ch;
+        c->stretch->frameCount = c->frameCount;
+        source = c->stretch.get();
+    }
+    if (ma_sound_init_from_data_source(&g_engine, source, 0, nullptr, &c->sound) !=
         MA_SUCCESS) {
         ma_audio_buffer_uninit(&c->buffer);
         delete c;
@@ -334,20 +399,21 @@ Clip* makeClip(std::vector<short>&& pcm, ma_uint32 sr, ma_uint32 ch) {
     return c;
 }
 
-Clip* loadClip(const char* path) {
+Clip* loadClip(const char* path, bool music) {
     std::vector<short> pcm;
     ma_uint32 sr = 0, ch = 0;
     const std::string ext = lowerExt(path);
     const bool ok = (ext == "ogg") ? decodeWithVorbis(path, pcm, sr, ch)
                                    : decodeWithMiniaudio(path, pcm, sr, ch);
     if (!ok) return nullptr;
-    return makeClip(std::move(pcm), sr, ch);
+    return makeClip(std::move(pcm), sr, ch, music);
 }
 
 void destroyClip(Clip* c) {
     if (!c) return;
     untrack(c);
     if (c->soundOk) ma_sound_uninit(&c->sound);
+    if (c->stretch) ma_data_source_uninit(&c->stretch->base);
     if (c->bufferOk) ma_audio_buffer_uninit(&c->buffer);
     delete c;
 }
@@ -387,7 +453,7 @@ void SetTraceLogLevel(int) {}
 // ==== 串流音樂 ====
 Music LoadMusicStream(const char* fileName) {
     Music m{};
-    m.stream.buffer = loadClip(fileName);
+    m.stream.buffer = loadClip(fileName, true);
     return m;
 }
 
@@ -427,10 +493,11 @@ void SetMusicVolume(Music music, float volume) {
     if (Clip* c = clipOf(music.stream.buffer)) ma_sound_set_volume(&c->sound, volume);
 }
 
-void SetMusicPitch(Music music, float pitch) {
+void SetMusicRate(Music music, float rate, bool keepPitch) {
     if (Clip* c = clipOf(music.stream.buffer)) {
-        ma_sound_set_pitch(&c->sound, pitch);
-        c->pitch = pitch;
+        ma_sound_set_pitch(&c->sound, keepPitch ? 1.0f : rate);
+        c->stretch->speed = keepPitch ? rate : 1.0;
+        c->pitch = rate;
     }
 }
 
@@ -463,7 +530,7 @@ float GetMusicTimeLength(Music music) {
 // ==== 短音效 ====
 Sound LoadSound(const char* fileName) {
     Sound s{};
-    s.stream.buffer = loadClip(fileName);
+    s.stream.buffer = loadClip(fileName, false);
     return s;
 }
 
@@ -472,7 +539,7 @@ Sound LoadSoundFromWave(Wave wave) {
     if (wave.data == nullptr || wave.channels == 0) return s;
     const short* src = static_cast<const short*>(wave.data);
     std::vector<short> pcm(src, src + static_cast<size_t>(wave.frameCount) * wave.channels);
-    s.stream.buffer = makeClip(std::move(pcm), wave.sampleRate, wave.channels);
+    s.stream.buffer = makeClip(std::move(pcm), wave.sampleRate, wave.channels, false);
     return s;
 }
 

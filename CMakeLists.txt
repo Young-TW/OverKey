@@ -58,6 +58,7 @@ add_library(overkey_core STATIC
     src/replay_store.cpp
     src/calibration.cpp
     src/hitsounds.cpp
+    src/time_stretch.cpp
     src/practice.cpp
     src/favorites.cpp
     src/map_import.cpp
@@ -108,7 +109,7 @@ target_include_directories(overkey_tui_compat
     PUBLIC ./include
     PRIVATE ${miniaudio_SOURCE_DIR} ${stb_SOURCE_DIR})
 find_package(Threads REQUIRED)
-target_link_libraries(overkey_tui_compat PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+target_link_libraries(overkey_tui_compat PUBLIC overkey_core Threads::Threads ${CMAKE_DL_LIBS} m)
 if(APPLE)  # 讀取每塊音訊的實際播出時刻與裝置延遲
     target_link_libraries(overkey_tui_compat PRIVATE "-framework AudioToolbox" "-framework CoreAudio")
 endif()
@@ -140,7 +141,7 @@ add_executable(overkey-tui
 )
 # OVERKEY_HEADLESS：讓 raii.h 改用 rl_compat.h 而非 raylib。
 target_compile_definitions(overkey-tui PRIVATE OVERKEY_HEADLESS)
-target_link_libraries(overkey-tui PRIVATE overkey_core overkey_tui_compat)
+target_link_libraries(overkey-tui PRIVATE overkey_tui_compat)
 
 # ---- 安裝 ----
 install(TARGETS overkey-tui)
@@ -153,7 +154,7 @@ install(FILES README.md DESTINATION share/doc/OverKey)
 # 測試：只編 core 原始碼，headless 可跑
 enable_testing()
 # test_core 加 src/tui.cpp：PixelCanvas（UTF-8 排版/背景色）的 headless 單元測試
-add_executable(test_core tests/test_core.cpp src/settings.cpp src/map.cpp src/scroll.cpp src/play.cpp src/scores.cpp src/mods.cpp src/replay.cpp src/replay_store.cpp src/calibration.cpp src/hitsounds.cpp src/practice.cpp src/favorites.cpp src/pp.cpp src/rating_tracker.cpp src/library.cpp src/search.cpp src/stats.cpp src/metric_cache.cpp src/tui.cpp src/kitty_gfx.cpp src/frame_pacer.cpp)
+add_executable(test_core tests/test_core.cpp src/settings.cpp src/map.cpp src/scroll.cpp src/play.cpp src/scores.cpp src/mods.cpp src/replay.cpp src/replay_store.cpp src/calibration.cpp src/hitsounds.cpp src/time_stretch.cpp src/practice.cpp src/favorites.cpp src/pp.cpp src/rating_tracker.cpp src/library.cpp src/search.cpp src/stats.cpp src/metric_cache.cpp src/tui.cpp src/kitty_gfx.cpp src/frame_pacer.cpp)
 target_include_directories(test_core PRIVATE ./include)
 target_link_libraries(test_core PRIVATE Threads::Threads)
 add_test(NAME core COMMAND test_core)

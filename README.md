@@ -66,7 +66,7 @@ and `.qua` formats.
 
   | Mod | Effect | Best score |
   |---|---|---|
-  | Rate | 0.5x–2.0x speed and pitch; difficulty, pp and rating follow | separate per rate |
+  | Rate | 0.5x–2.0x speed, with or without changing the pitch (in the settings); difficulty, pp and rating follow | separate per rate |
   | Mirror / Random | flip / shuffle the lanes | shared |
   | No LN | long notes become taps; rated without them | separate |
   | Hidden | notes vanish before the judgment line | shared |
@@ -245,6 +245,7 @@ include/replay.h, src/replay.cpp  input recording
 include/replay_store.h, src/replay_store.cpp  replay folder size limit
 include/calibration.h, src/calibration.cpp  audio offset from recent plays
 include/hitsounds.h, src/hitsounds.cpp  sample files of each note
+include/time_stretch.h, src/time_stretch.cpp  changes speed without changing pitch
 include/practice.h, src/practice.cpp  practice section selection
 include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
 include/stats.h, src/stats.cpp    statistics across all plays

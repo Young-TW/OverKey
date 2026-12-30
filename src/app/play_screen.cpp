@@ -205,7 +205,7 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
       canvas_(term.cols(), term.rows()) {
     if (music_.valid()) {
         SetMusicVolume(music_.get(), settings.musicVolume);
-        SetMusicPitch(music_.get(), static_cast<float>(rate_));  // 改播放速度（音高一起變）
+        SetMusicRate(music_.get(), static_cast<float>(rate_), settings.keepPitch);
     }
     clockRate_ = rate_;
     clock_.setRate(clockRate_);
@@ -331,7 +331,8 @@ void PlayScreen::setSpeed(double speed) {
     clock_.reanchor();
     offset_ = settings_.audioOffsetMs * clockRate_;
     visualOffset_ = settings_.visualOffsetMs * clockRate_;
-    if (music_.valid()) SetMusicPitch(music_.get(), static_cast<float>(clockRate_));
+    if (music_.valid()) 
+        SetMusicRate(music_.get(), static_cast<float>(clockRate_), settings_.keepPitch);
 }
 
 void PlayScreen::pause() {

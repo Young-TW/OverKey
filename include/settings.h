@@ -21,6 +21,7 @@ struct Settings {
     float noteScale = 1.0f;      // 音符厚度倍率
     int judgeLevel = 1;          // 判定難度：0=Easy 1=Normal 2=Hard
     bool judgeReleases = false;  // 長押尾端依放開時機判定
+    bool keepPitch = false;      // 改變倍率時維持原本的音高
     bool mapHitSounds = true;    // 依音符播放譜面自帶的音效；false = 全部用同一個打擊聲
     bool scrollVelocity = true;  // 套用譜面的 SV / BPM 變速；false = 等速捲動
 

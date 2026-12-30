@@ -264,12 +264,13 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 pendingPath = desired;
                 pendingLoad = loader.submit(
                     [p = desired.string(), pv = info->info.previewTimeMs,
-                     vol = settings.musicVolume, rate = mods.rate()] {
+                     vol = settings.musicVolume, rate = mods.rate(),
+                     keepPitch = settings.keepPitch] {
                         PreviewLoad pl;
                         pl.music = LoadMusicStream(p.c_str());
                         if (pl.music.stream.buffer) {  // 慢速的 seek 也在背景做，避免卡主迴圈
                             SetMusicVolume(pl.music, vol);
-                            SetMusicPitch(pl.music, static_cast<float>(rate));
+                            SetMusicRate(pl.music, static_cast<float>(rate), keepPitch);
                             PlayMusicStream(pl.music);
                             pl.start = pv >= 0 ? pv / 1000.0 : GetMusicTimeLength(pl.music) * 0.4;
                             SeekMusicStream(pl.music, (float)pl.start);

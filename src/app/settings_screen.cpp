@@ -100,6 +100,9 @@ void runSettings(Terminal& term, Settings& settings, std::optional<int> suggeste
          [&](int d) { step(s.musicVolume, d * 0.05f, 0.0f, 1.0f); }},
         {"Effect volume", [&] { return text("%d%%", (int)std::lround(s.effectVolume * 100)); },
          [&](int d) { step(s.effectVolume, d * 0.05f, 0.0f, 1.0f); }},
+        {"Pitch at other rates",
+         [&] { return std::string(s.keepPitch ? "unchanged" : "follows the rate"); },
+         [&](int) { s.keepPitch = !s.keepPitch; }},
         {"Map hit sounds",
          [&] { return std::string(s.mapHitSounds ? "ON" : "OFF (one sound)"); },
          [&](int) { s.mapHitSounds = !s.mapHitSounds; }},
@@ -250,7 +253,7 @@ void runModMenu(Terminal& term, Mods& mods) {
         bool* flag;  // nullptr = 非開關項目
     };
     const Item items[] = {
-        {"Rate", "song speed and pitch, 0.50x - 2.00x", nullptr},
+        {"Rate", "song speed, 0.50x - 2.00x", nullptr},
         {"Mirror", "flip the lanes left to right", &mods.mirror},
         {"Random", "shuffle the lanes, different every play", &mods.random},
         {"No LN", "turn long notes into taps (ranked separately)", &mods.noLongNotes},

@@ -29,6 +29,7 @@
 #include "settings.h"
 #include "stats.h"
 #include "strutil.h"
+#include "time_stretch.h"
 #include "tui.h"
 
 namespace fs = std::filesystem;
@@ -1023,6 +1024,59 @@ void testReplay() {
     CHECK(!Replay::load(f.parent_path() / "none.okr").has_value());
 }
 
+void testTimeStretch() {
+    std::printf("time stretch\n");
+    constexpr int kRate = 44100;
+    constexpr double kFreq = 440.0;
+    std::vector<std::int16_t> pcm;  // 立體聲 4 秒正弦波，每半秒一聲鼓
+    for (int i = 0; i < kRate * 4; ++i) {
+        const double tone = 8000.0 * std::sin(2.0 * 3.14159265358979 * kFreq * i / kRate);
+        const double since = static_cast<double>(i % (kRate / 2)) / kRate;  // 鼓聲：快速衰減的高頻
+        const double drum = 20000.0 * std::exp(-since / 0.008) * std::sin(2.0 * 3.14159265358979 * 2500.0 * since);
+        const auto v = static_cast<std::int16_t>(tone + drum);
+        pcm.insert(pcm.end(), {v, v});
+    }
+    TimeStretch direct{pcm.data(), pcm.size() / 2, 2, kRate};
+    std::vector<std::int16_t> out(pcm.size() + 2000);
+    CHECK(direct.read(out.data(), out.size() / 2) == pcm.size() / 2);
+    CHECK(std::equal(pcm.begin(), pcm.end(), out.begin()));  // 原速時逐位元相同
+
+    for (const double speed : {0.5, 0.75, 1.25, 1.5, 2.0}) {
+        TimeStretch s{pcm.data(), pcm.size() / 2, 2, kRate};
+        s.setSpeed(speed);
+        std::vector<std::int16_t> result;
+        std::vector<std::int16_t> block(240 * 2);
+        double worst = 0.0;
+        for (std::size_t total = 0;;) {
+            const std::size_t n = s.read(block.data(), 240);
+            total += n;
+            worst = std::max(worst, std::abs(s.position() - static_cast<double>(total) * speed));
+            for (std::size_t i = 0; i < n; ++i) result.push_back(block[i * 2]);
+            if (n < 240) break;
+        }
+        CHECK(worst < 1e-3);  // 位置與輸出格數嚴格成正比
+        CHECK(std::abs(static_cast<double>(result.size()) - kRate * 4 / speed) < 2.0);
+        // 音高不變：以過零次數估計頻率（避開鼓聲）
+        int crossings = 0;
+        const std::size_t from = static_cast<std::size_t>(kRate * 0.6 / speed),
+                          to = static_cast<std::size_t>(kRate * 0.9 / speed);
+        for (std::size_t i = from; i < to; ++i) crossings += result[i - 1] < 0 && result[i] >= 0;
+        const double freq = crossings * static_cast<double>(kRate) / static_cast<double>(to - from);
+        CHECK(std::abs(freq - kFreq) < 12.0);
+        // 節拍不偏移：鼓聲仍在對應的時刻附近
+        for (const double beat : {1.0, 1.5, 2.0, 2.5}) {
+            const auto center = static_cast<std::ptrdiff_t>(beat * kRate / speed);
+            const auto window = static_cast<std::ptrdiff_t>(kRate * 0.03);
+            const auto peak = std::max_element(result.begin() + center - window,
+                                               result.begin() + center + window);
+            const double off = (static_cast<double>(peak - result.begin()) - static_cast<double>(center)) * 1000.0 / kRate;
+            CHECK(*peak > 12000 && std::abs(off) < 16.0);
+        }
+        s.seek(kRate * 2.0);
+        CHECK(s.position() == kRate * 2.0);
+    }
+}
+
 void testCalibration() {
     std::printf("calibration\n");
     auto play = [](int offset, double mean, int samples) {
@@ -1493,6 +1547,7 @@ int main() {
     testReplay();
     testReplayStore();
     testCalibration();
+    testTimeStretch();
     testScores();
     testStrutil();
     testPixelCanvas();

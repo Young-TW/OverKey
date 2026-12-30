@@ -71,7 +71,7 @@ void ResumeMusicStream(Music music);
 void UpdateMusicStream(Music music);  // no-op：miniaudio 引擎自有音訊執行緒
 void SeekMusicStream(Music music, float position);  // 秒
 void SetMusicVolume(Music music, float volume);
-void SetMusicPitch(Music music, float pitch);
+void SetMusicRate(Music music, float rate, bool keepPitch);  // keepPitch：只變速、不變調
 float GetMusicTimePlayed(Music music);
 float GetMusicTimeLength(Music music);
 // steady_clock 時刻 t 從喇叭發出的歌曲位置（ms，連續不跳階；剛起播時可為負）。

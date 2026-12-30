@@ -21,14 +21,24 @@ constexpr uint8_t kDigitFont[10][5] = {
     {0b111, 0b101, 0b111, 0b001, 0b111},  // 9
 };
 
-// 大字母點陣（3x5）：結算評級（SS/S/A/B/C/D）用
-constexpr uint8_t kLetterFont[6][5] = {
+// 大字母點陣（3x5）：結算評級與暫停選單用，只收錄用得到的字
+constexpr uint8_t kLetterFont[][5] = {
     {0b111, 0b100, 0b111, 0b001, 0b111},  // S
     {0b010, 0b101, 0b111, 0b101, 0b101},  // A
     {0b110, 0b101, 0b110, 0b101, 0b110},  // B
     {0b011, 0b100, 0b100, 0b100, 0b011},  // C
     {0b110, 0b101, 0b101, 0b101, 0b110},  // D
     {0b111, 0b100, 0b111, 0b100, 0b100},  // F
+    {0b111, 0b100, 0b111, 0b100, 0b111},  // E
+    {0b111, 0b010, 0b010, 0b010, 0b111},  // I
+    {0b101, 0b111, 0b111, 0b101, 0b101},  // M
+    {0b111, 0b101, 0b111, 0b100, 0b100},  // P
+    {0b111, 0b101, 0b101, 0b111, 0b001},  // Q
+    {0b110, 0b101, 0b110, 0b101, 0b101},  // R
+    {0b111, 0b010, 0b010, 0b010, 0b010},  // T
+    {0b101, 0b101, 0b101, 0b101, 0b111},  // U
+    {0b101, 0b101, 0b010, 0b010, 0b010},  // Y
+    {0b100, 0b010, 0b001, 0b010, 0b100},  // >
 };
 
 const uint8_t* bigGlyphOf(char c) {
@@ -40,6 +50,16 @@ const uint8_t* bigGlyphOf(char c) {
         case 'C': return kLetterFont[3];
         case 'D': return kLetterFont[4];
         case 'F': return kLetterFont[5];
+        case 'E': return kLetterFont[6];
+        case 'I': return kLetterFont[7];
+        case 'M': return kLetterFont[8];
+        case 'P': return kLetterFont[9];
+        case 'Q': return kLetterFont[10];
+        case 'R': return kLetterFont[11];
+        case 'T': return kLetterFont[12];
+        case 'U': return kLetterFont[13];
+        case 'Y': return kLetterFont[14];
+        case '>': return kLetterFont[15];
         default: return nullptr;
     }
 }
@@ -131,6 +151,28 @@ void drawBigText(PixelCanvas& canvas, std::string s, int cx, int cyPx, Rgb color
                     canvas.fillRect(dx + col * nx, y0 + row * ny,
                                     dx + col * nx + nx - 1, y0 + row * ny + ny - 1,
                                     color);
+    }
+}
+
+int bigLabelWidth(const std::string& s, int scale) {
+    return (static_cast<int>(s.size()) * 4 - 1) * scale;
+}
+
+void drawBigLabel(PixelCanvas& canvas, const std::string& s, int x, int y, Rgb color, int scale) {
+    for (const char ch : s) {
+        const uint8_t* glyph = bigGlyphOf(ch);
+        for (int half = 0; glyph != nullptr && half < 5 * scale; half += 2) {
+            for (int col = 0; col < 3 * scale; ++col) {
+                const int bit = 1 << (2 - col / scale);
+                const bool top = (glyph[half / scale] & bit) != 0;
+                const bool bottom =
+                    half + 1 < 5 * scale && (glyph[(half + 1) / scale] & bit) != 0;
+                if (!top && !bottom) continue;
+                canvas.putText(x + col, y + half / 2,
+                               top && bottom ? "\u2588" : (top ? "\u2580" : "\u2584"), color);
+            }
+        }
+        x += 4 * scale;
     }
 }
 

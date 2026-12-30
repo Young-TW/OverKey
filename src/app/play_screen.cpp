@@ -458,6 +458,7 @@ void PlayScreen::render(const PlayLayout& layout) {
     placeBackground(placements_, term_.cols(), term_.rows(), layout.originCol, layout.playCells,
                     bgW_, bgH_);
     if (playing_) {
+        sprites_.setBelowText(paused_);  // 暫停選單須在音符之上
         drawField(layout);
         drawHud(layout);
         if (paused_) drawPauseMenu(canvas_, pauseSel_);
@@ -518,10 +519,12 @@ void PlayScreen::drawNotes(const PlayLayout& l) {
 
 void PlayScreen::drawHud(const PlayLayout& l) {
     const int center = l.originCol + l.playCells / 2;
-    if (songTimeMs_ < 0.0)  // 倒數
+    // 暫停選單佔用軌道中央，暫停時不畫中央的提示文字
+    if (!paused_ && songTimeMs_ < 0.0)  // 倒數
         canvas_.putText(center - 1, term_.rows() / 2,
                         std::to_string((int)std::ceil(-songTimeMs_ / 1000.0)), kWhite);
-    if (canSkipIntro()) canvas_.putText(center - 8, l.judgeRow - 3, "SPACE: skip intro", kGray);
+    if (!paused_ && canSkipIntro())
+        canvas_.putText(center - 8, l.judgeRow - 3, "SPACE: skip intro", kGray);
 
     char buf[64];
     std::snprintf(buf, sizeof(buf), "SCORE %08d", session_.score());
@@ -552,7 +555,7 @@ void PlayScreen::drawHud(const PlayLayout& l) {
             canvas_.putText(1, 10, buf, kWhite);
         }
     }
-    if (session_.lastJudgment() != Judgment::None) {
+    if (!paused_ && session_.lastJudgment() != Judgment::None) {
         const std::string text = judgeName(session_.lastJudgment());
         canvas_.putText(center - (int)text.size() / 2, l.judgeRow - 2, text,
                         judgeRgb(session_.lastJudgment()));

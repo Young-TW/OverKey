@@ -428,10 +428,18 @@ def test_play(game, work):
     game.wait(lambda s: "> " in s.row(6) and "Beta" in s.row(6), "Beta Song to be selected")
     game.press(ENTER)
     game.see("SCORE")
-    game.press(ESC)
-    game.see("PAUSED")
-    game.press(ESC)
-    game.gone("PAUSED")
+    game.wait(notes_on_screen, "notes")
+    for cols, rows in ((120, 40), (60, 20)):
+        game.resize(cols, rows)
+        time.sleep(0.6)
+        game.press(ESC)
+        game.wait(lambda s: s.text().count("\u2588") > 60, f"the pause menu at {cols}x{rows}")
+        game.wait(lambda s: all(p.get("z", 0) < 0 for p in notes_on_screen(s).values()),
+                  "notes to go below the pause menu")
+        if os.environ.get("SMOKE_SHOW"):
+            print(game.screen.text())
+        game.press(ESC)
+        game.wait(lambda s: s.text().count("\u2588") < 30, "the pause menu to close")
     game.press("`")
     deadline = time.time() + 20
     while "RESULT" not in game.screen.text() and time.time() < deadline:

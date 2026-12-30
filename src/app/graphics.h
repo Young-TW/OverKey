@@ -28,11 +28,14 @@ public:
     }
     void reset() { d_ = 0; }  // 圖片已被刪除，下次 prepare 重傳
 
+    // 圖片預設蓋住文字；要在音符上面顯示文字時改放到文字之下
+    void setBelowText(bool below) { z_ = below ? -1 : 0; }
+
     // centerPx 為畫布座標（每格 8 像素），可帶小數
     void place(PlacementDiff& out, int lane, int col, double centerPx, int placementId) const {
         const int y = static_cast<int>(std::lround(centerPx * cellH_ / 8.0));
         out.add(lane + 1, placementId,
-                tui::placeCircle(lane + 1, placementId, col, y, d_, cellH_, rows_));
+                tui::placeCircle(lane + 1, placementId, col, y, d_, cellH_, rows_, z_));
     }
     double radiusPx() const { return d_ * 4.0 / cellH_; }  // 半徑（畫布座標）
 
@@ -41,6 +44,7 @@ private:
 
     int d_ = 0, keyCount_ = 0;
     int cellH_ = 16, rows_ = 24;
+    int z_ = 0;
 };
 
 // 用 kitty graphics protocol 顯示封面：解碼 → PNG → base64 → APC 分塊傳輸並顯示。

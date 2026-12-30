@@ -38,9 +38,9 @@ private:
 std::vector<unsigned char> circlePixels(int d, Rgb color);
 
 // 把直徑 d 的圓放在第 col 格（0-based）起、圓心位於 centerY（裝置像素）處，精確到像素。
-// 超出螢幕上下緣的部分以來源裁切處理；完全在畫面外回傳空字串。
+// 超出螢幕上下緣的部分以來源裁切處理；完全在畫面外回傳空字串。z < 0 時顯示在文字之下。
 std::string placeCircle(int imageId, int placementId, int col, int centerY, int d, int cellH,
-                        int rows);
+                        int rows, int z = 0);
 
 }  // namespace tui
 

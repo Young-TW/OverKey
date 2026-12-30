@@ -60,6 +60,11 @@ void drawBigText(PixelCanvas& canvas, std::string s, int cx, int cyPx, Rgb color
 void drawBigDigits(PixelCanvas& canvas, int value, int cx, int cyPx, Rgb color, int nx = 2,
                    int ny = 8);
 
+// 畫在文字層的大字：蓋過色塊與先前的文字。左上角為第 x 格、第 y 列；
+// scale 2 與 combo 大字同尺寸（高 5 列），scale 1 為一半（高 3 列）
+void drawBigLabel(PixelCanvas& canvas, const std::string& s, int x, int y, Rgb color, int scale);
+int bigLabelWidth(const std::string& s, int scale);
+
 // 一列高的迷你折線（▁▂▃▄▅▆▇█），高度以輸入的最小～最大值為範圍
 std::string sparkline(const std::vector<double>& values);
 

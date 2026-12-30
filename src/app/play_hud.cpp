@@ -100,13 +100,25 @@ void drawLaneKeys(PixelCanvas& canvas, const PlayLayout& layout, const int* lane
 }
 
 void drawPauseMenu(PixelCanvas& canvas, int selected) {
-    const int cx = canvas.cols() / 2;
-    const int my = canvas.rows() / 2 - 2;
-    canvas.putText(cx - 3, my - 2, "PAUSED", kWhite);
-    const char* items[] = {"Resume", "Retry", "Quit"};
-    for (int i = 0; i < 3; ++i) {
-        const bool sel = i == selected;
-        canvas.putText(cx - 4, my + i, (sel ? "> " : "  ") + std::string(items[i]),
-                       sel ? kGold : kGray);
+    const std::string lines[] = {"PAUSED", "RESUME", "RETRY", "QUIT"};
+    constexpr int kLines = 4;
+    const std::string marker = ">";
+    // 與 combo 同尺寸；視窗放不下時縮成一半
+    const auto pitch = [](int scale) { return scale == 2 ? 6 : 4; };  // 字高 + 1 列間隔
+    const int fullWidth = bigLabelWidth(marker + lines[1], 2);
+    const int scale = canvas.cols() >= fullWidth && canvas.rows() >= kLines * pitch(2) ? 2 : 1;
+    const int left = (canvas.cols() - bigLabelWidth(lines[0], scale)) / 2;
+    const int top = std::max(0, (canvas.rows() - kLines * pitch(scale) + 1) / 2);
+    for (int i = 0; i < kLines; ++i) {
+        const int y = top + i * pitch(scale);
+        const bool sel = i == selected + 1;
+        // 清空字後方，筆畫縫隙才不會露出 HUD 與色塊音符
+        const int boxLeft = left - (sel ? 4 * scale : 0) - 1;
+        const int boxWidth = left + bigLabelWidth(lines[i], scale) + 1 - boxLeft;
+        for (int row = 0; row < pitch(scale) - 1; ++row)
+            canvas.putText(boxLeft, y + row, std::string(static_cast<std::size_t>(boxWidth), ' '),
+                           kGray);
+        if (sel) drawBigLabel(canvas, marker, left - 4 * scale, y, kGold, scale);
+        drawBigLabel(canvas, lines[i], left, y, i == 0 ? kWhite : (sel ? kGold : kGray), scale);
     }
 }

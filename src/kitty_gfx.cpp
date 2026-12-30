@@ -56,16 +56,16 @@ std::vector<unsigned char> circlePixels(int d, Rgb color) {
 }
 
 std::string placeCircle(int imageId, int placementId, int col, int centerY, int d, int cellH,
-                        int rows) {
+                        int rows, int z) {
     const int top = centerY - d / 2;
     const int visTop = std::max(0, top);
     const int visH = std::min(top + d, rows * cellH) - visTop;
     if (visH <= 0) return {};
     char b[160];
     std::snprintf(b, sizeof(b),
-                  "\x1b[%d;%dH\x1b_Ga=p,i=%d,p=%d,x=0,y=%d,w=%d,h=%d,Y=%d,C=1,q=2\x1b\\",
+                  "\x1b[%d;%dH\x1b_Ga=p,i=%d,p=%d,x=0,y=%d,w=%d,h=%d,Y=%d,z=%d,C=1,q=2\x1b\\",
                   visTop / cellH + 1, col + 1, imageId, placementId, visTop - top, d, visH,
-                  visTop % cellH);
+                  visTop % cellH, z);
     return b;
 }
 

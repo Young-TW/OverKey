@@ -133,6 +133,10 @@ target_link_libraries(overkey-tui PRIVATE overkey_core overkey_tui_compat)
 
 # ---- 安裝 ----
 install(TARGETS overkey-tui)
+if(APPLE)  # strip 會使簽章失效；Apple Silicon 拒絕執行未簽章的程式，故重新 ad-hoc 簽署
+    install(CODE [[execute_process(COMMAND codesign --force --sign -
+        "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/overkey-tui")]])
+endif()
 install(FILES README.md DESTINATION share/doc/OverKey)
 
 # 測試：只編 core 原始碼，headless 可跑
@@ -151,7 +155,12 @@ set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_CONTACT "Young-TW")
 set(CPACK_STRIP_FILES ON)
-set(CPACK_GENERATOR "TGZ;ZIP;DEB")
+if(APPLE)
+    set(CPACK_GENERATOR "TGZ;ZIP")
+    set(CPACK_SYSTEM_NAME "macOS")
+else()
+    set(CPACK_GENERATOR "TGZ;ZIP;DEB")
+endif()
 # 執行檔動態連結 libc/libstdc++（ALSA/Pulse 由 miniaudio 於執行期 dlopen）：
 # 交給 dpkg-shlibdeps 自動推導 .deb 相依
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Young-TW")

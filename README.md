@@ -84,9 +84,14 @@ and `.qua` formats.
 
 ## Download
 
-Prebuilt Linux packages (`.tar.gz` / `.zip` / `.deb`) are attached to each
-[GitHub Release](https://github.com/Young-TW/OverKey/releases). They only need
-libstdc++/libc; audio is `dlopen`ed at runtime (ALSA/PulseAudio via miniaudio).
+Prebuilt packages are attached to each
+[GitHub Release](https://github.com/Young-TW/OverKey/releases):
+
+- **Linux**: `.tar.gz` / `.zip` / `.deb`. Only needs libstdc++/libc; audio is `dlopen`ed at
+  runtime (ALSA/PulseAudio via miniaudio).
+- **macOS 11+**: `.tar.gz` / `.zip`, universal (Apple Silicon and Intel). The binary is not
+  notarized, so macOS blocks it after a browser download; clear that once with
+  `xattr -d com.apple.quarantine overkey-tui`.
 
 ## Build
 

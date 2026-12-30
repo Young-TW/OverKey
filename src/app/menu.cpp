@@ -55,7 +55,7 @@ int presentKeyCounts(const std::vector<Entry>& entries) {
 int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             const Settings& settings, const Mods& mods, ScoreBook& scores,
             MapImporter& importer, const fs::path& mapsDir, SongListView& view,
-            MenuCache& cache, Favorites& favorites) {
+            MenuCache& cache, Favorites& favorites, const Collections& collections) {
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
     Loader loader;  // 常駐背景載入執行緒
@@ -82,7 +82,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
     const int coverRow = 5;                     // 面板起始列（1-based；避開第 4 列的鍵數篩選指示）
 
     MapPreview mapPreview;
-    SongList list{entries, selected, view, scores, favorites, mods.scoreGroup()};
+    SongList list{entries, selected, view, scores, favorites, collections, mods.scoreGroup()};
     bool searching = false;  // 正在輸入搜尋文字（/ 進入、Esc 清除）
     MetricWorker metrics;
 
@@ -187,6 +187,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (e.code == 9) return leave(kMenuSettings);  // Tab
             if (e.code == 'm') return leave(kMenuMods);
             if (e.code == 't') return leave(kMenuStats);
+            if (e.code == 'c') return leave(kMenuCollections);
             if (e.code >= '0' && e.code <= '9') {  // 數字鍵切換鍵數篩選，0 = 10K
                 view.keyFilter = toggleKeyFilter(
                     view.keyFilter, e.code == '0' ? 10 : e.code - '0', presentKeyCounts(entries));
@@ -404,6 +405,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             std::string line = sbuf;
             line += cbuf;
             if (view.favoritesOnly) line += "   favorites only";
+            if (!view.collection.empty()) line += "   in " + view.collection;
             if (metrics.busy()) {
                 char abuf[32];
                 std::snprintf(abuf, sizeof(abuf), "   analyzing %d/%d", metrics.done(),
@@ -419,6 +421,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (list.empty()) {
             canvas.putText(2, 4,
                            view.favoritesOnly ? "no favorites here - F shows all maps"
+                           : !view.collection.empty() ? "nothing here - c chooses another collection"
                            : list.query.empty() ? "no mania maps found" : "no match",
                            judgeRgb(Judgment::Miss));
         } else {

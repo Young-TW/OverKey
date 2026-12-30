@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "app/collections_screen.h"
 #include "app/entry.h"
 #include "app/history_screen.h"
 #include "app/menu.h"
@@ -21,6 +22,7 @@ namespace {
 constexpr const char* kConfigFile = "overkey.cfg";
 constexpr const char* kScoresFile = "overkey-scores.txt";
 constexpr const char* kFavoritesFile = "overkey-favorites.txt";
+constexpr const char* kCollectionsFile = "overkey-collections.txt";
 constexpr const char* kCacheFile = "overkey-cache.txt";
 
 // 程式合成短促打擊聲（與 GUI 版相同手法）
@@ -78,13 +80,14 @@ int main(int argc, char* argv[]) {
         mods.judgeReleases = settings.judgeReleases;
         // 排序／分組狀態：跨場次保留，並經由 overkey-cache.txt 跨啟動保留
         SongListView view{static_cast<SortKey>(cache.sortKey()), cache.sortAsc(), kKeyFilterAll,
-                          false};
+                          false, ""};
+        Collections collections{kCollectionsFile};
         Favorites favorites{kFavoritesFile};
         auto trimReplays = [&] { cleanReplays(kReplayDir, scores, settings.replayLimitMB); };
         trimReplays();
         while (true) {
             const int choice = runMenu(term, entries, selected, settings, mods, scores, importer,
-                                       mapsDir, view, cache, favorites);
+                                       mapsDir, view, cache, favorites, collections);
             if (choice == kMenuQuit) break;
             if (choice == kMenuSettings) {
                 runSettings(term, settings, suggestAudioOffset(scores.all()),
@@ -104,6 +107,10 @@ int main(int argc, char* argv[]) {
             if (choice == kMenuResult) {  // 歷史最佳結算回放（選單 r 鍵）
                 const ScoreRecord rec = scores.best(entries[selected].hash, mods.scoreGroup());
                 if (rec.valid) viewResult(term, entries[selected], rec);
+                continue;
+            }
+            if (choice == kMenuCollections) {
+                runCollections(term, entries, selected, mapsDir, collections, view.collection);
                 continue;
             }
             if (choice == kMenuStats) {

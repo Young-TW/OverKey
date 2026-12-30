@@ -30,9 +30,12 @@ void SongList::refresh() {
     };
     const std::int64_t now = std::time(nullptr);
     const SearchQuery search{query};
+    const Collections::Group* only =
+        view_.collection.empty() ? nullptr : collections_.find(view_.collection);
     filtered_.clear();
     for (int i = 0; i < static_cast<int>(entries_.size()); ++i) {
         if (!keyFilterAllows(view_.keyFilter, entries_[i].keyCount)) continue;
+        if (only != nullptr && only->maps.count(entries_[i].hash) == 0) continue;
         if (view_.favoritesOnly && !favorites_.contains(entries_[i].hash)) continue;
         if (search.matches(rowOf(i), entries_[i].keyCount, now)) filtered_.push_back(i);
     }

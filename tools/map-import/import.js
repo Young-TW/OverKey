@@ -191,6 +191,34 @@ function setFolderName(set) {
   }
 }
 
+// Write lazer's collections in osu!stable's collection.db format, which the game imports.
+function exportCollections(realm, file) {
+  const int32 = (v) => {
+    const b = Buffer.alloc(4);
+    b.writeInt32LE(v);
+    return b;
+  };
+  const string = (s) => {
+    const bytes = Buffer.from(s, "utf8");
+    const head = [0x0b];
+    let n = bytes.length;
+    for (; n >= 0x80; n >>= 7) head.push((n & 0x7f) | 0x80);
+    head.push(n);
+    return Buffer.concat([Buffer.from(head), bytes]);
+  };
+  const collections = [...realm.objects("BeatmapCollection")];
+  const parts = [int32(20240101), int32(collections.length)];
+  for (const c of collections) {
+    const hashes = [...c.BeatmapMD5Hashes].filter(Boolean);
+    parts.push(string(c.Name || ""), int32(hashes.length), ...hashes.map(string));
+  }
+  if (collections.length > 0) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.concat(parts));
+  }
+  return collections.length;
+}
+
 async function importLazer(opt, mapsDir, stats) {
   const lazerDir = findLazerDir(opt.lazer);
   console.log(`[lazer] data dir: ${lazerDir}`);
@@ -209,6 +237,10 @@ async function importLazer(opt, mapsDir, stats) {
   // Dynamic open (schema read from the file) + read-only: never mutates lazer's DB.
   const realm = new Realm({ path: path.join(lazerDir, "client.realm"), readOnly: true });
   try {
+    if (!opt.dryRun) {
+      const count = exportCollections(realm, path.join(mapsDir, "Lazer", "collection.db"));
+      console.log(`[lazer] wrote ${count} collection(s)`);
+    }
     const sets = realm.objects("BeatmapSet");
     let done = 0;
     for (const set of sets) {

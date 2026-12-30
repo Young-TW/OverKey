@@ -43,6 +43,9 @@ and `.qua` formats.
   `length<3:00`, `notes>=1000`, `acc<95`, `grade>=A` or `played<7` (days ago).
 - **Favorites**: `f` marks the selected map, `Shift+F` shows only favorites. Sort by
   *recently played* to get back to what you were working on.
+- **Collections** (`c`): sort maps into named groups and show only one of them. `i` imports
+  osu! collections: for osu!(lazer) run the importer below, for osu!stable copy its
+  `collection.db` into `maps/`.
 - **Key-count filter** (Quaver-style): the number keys (`0` = 10K) show or hide the key counts
   found in your library; at least one always stays on.
 - **Map preview** (Quaver-style): press `F1` or `p` in song select for a full-screen
@@ -179,7 +182,8 @@ node import.js
 
 - **osu!(lazer)**: reads `client.realm` read-only (dynamic schema, never touches
   the DB) and materialises each mania beatmap set as `maps/Lazer/<OnlineID> <Artist> - <Title>/`.
-  Use `--all` to import every ruleset, not just mania.
+  Use `--all` to import every ruleset, not just mania. Your collections are written to
+  `maps/Lazer/collection.db`; press `c`, then `i` in the game to add them.
 - **Quaver**: finds your Steam install (all libraries, incl. Flatpak; honors a
   custom `SongDirectory` in `quaver.cfg`) and mirrors every song folder into
   `maps/Quaver/`.
@@ -216,6 +220,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Statistics (in menu) | `t`, then `←` `→` key count |
 | Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate / `t` `g` target; while playing `↑` `↓` rate / `←` `→` start or end here |
 | Favorite / favorites only (in menu) | `f` / `F` |
+| Collections (in menu) | `c`, then `Space` add or remove the map / `Enter` show / `n` new / `d` delete / `i` import |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
 | All keys (in menu) | `?` |
 | Menu navigate | `↑↓` or `j k`, Enter, `q` |
@@ -252,6 +257,7 @@ include/calibration.h, src/calibration.cpp  audio offset from recent plays
 include/hitsounds.h, src/hitsounds.cpp  sample files of each note
 include/time_stretch.h, src/time_stretch.cpp  changes speed without changing pitch
 include/ghost.h, src/ghost.cpp    score of a replay over time
+include/collections.h, src/collections.cpp  named groups of maps, osu! collection.db
 include/practice.h, src/practice.cpp  practice section selection
 include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
 include/stats.h, src/stats.cpp    statistics across all plays

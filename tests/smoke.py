@@ -5,6 +5,7 @@
 只用標準函式庫。每個測試都在獨立的暫存目錄執行，不會碰到使用者的設定與成績。
 """
 import fcntl
+import hashlib
 import os
 import pty
 import re
@@ -585,7 +586,32 @@ def test_practice(game, work):
     game.quit()
 
 
-TESTS = [test_practice, test_ten_keys, test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
+def test_collections(game, work):
+    beta = open(os.path.join(work, "maps", "beta", "Normal.osu"), "rb").read()
+    digest = hashlib.md5(beta).hexdigest().encode()
+    with open(os.path.join(work, "maps", "collection.db"), "wb") as f:
+        f.write(struct.pack("<ii", 20240101, 1) + b"\x0b\x08Imported" + struct.pack("<i", 2) +
+                b"\x0b\x20" + digest + b"\x0b\x20" + b"0" * 32)
+    game.see("Alpha Song")
+    game.press("c")
+    game.see("COLLECTIONS")
+    game.press("n", *"mine", ENTER)
+    game.see('created "mine"')
+    game.press("i")
+    game.see("added 1 maps to 1 collections, 1 maps not in your library")
+    game.press(ENTER)
+    game.see("in mine   ")
+    game.gone("Beta Song")
+    game.press("c", UP, ENTER)
+    game.see("in Imported")
+    game.see("Beta Song")
+    game.gone("Alpha Song")
+    game.press("c", UP, ENTER)
+    game.see("Alpha Song")
+    game.quit()
+
+
+TESTS = [test_collections, test_practice, test_ten_keys, test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
 
 
 def main():

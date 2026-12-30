@@ -37,6 +37,7 @@ constexpr Line kLines[] = {
     {"1-9 0", "show or hide a key count"},
     {"f", "mark as favorite"},
     {"F", "favorites only"},
+    {"c", "collections"},
     {"", ""},
     {nullptr, "SEARCH CONDITIONS"},
     {"star>4", "osu! star rating"},

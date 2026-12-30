@@ -8,7 +8,9 @@
 #include <set>
 #include <string>
 
+#include "binary_io.h"
 #include "calibration.h"
+#include "collections.h"
 #include "favorites.h"
 #include "frame_pacer.h"
 #include "ghost.h"
@@ -16,6 +18,7 @@
 #include "kitty_gfx.h"
 #include "library.h"
 #include "map.h"
+#include "md5.h"
 #include "metric_cache.h"
 #include "mods.h"
 #include "play.h"
@@ -643,6 +646,49 @@ void testFavoritesAndRecent() {
     CHECK(groupName(SortKey::Recent, recent, now) == "LAST 24 HOURS");
     CHECK(groupName(SortKey::Recent, old, now) == "OLDER");
     CHECK(groupName(SortKey::Recent, never, now) == "NEVER PLAYED");
+}
+
+void testCollections() {
+    std::printf("collections\n");
+    CHECK(md5("") == "d41d8cd98f00b204e9800998ecf8427e");
+    CHECK(md5("The quick brown fox jumps over the lazy dog") == "9e107d9d372bb6826bd81d3542a419d6");
+    CHECK(md5(std::string(1000, 'a')) == "cabe45dcc9ae5b66ba86600cca6b8ba8");
+
+    const fs::path dir = fs::temp_directory_path() / "overkey_test";
+    fs::create_directories(dir);
+    const fs::path file = dir / "collections.txt";
+    fs::remove(file);
+    Collections c{file};
+    CHECK(c.create("Streams") && c.create("\xE8\xB7\xB3 jumps") && !c.create("Streams"));
+    CHECK(!c.create("  ") && !c.create("a\tb"));
+    c.toggle("Streams", "aa");
+    c.toggle("Streams", "bb");
+    c.toggle("Streams", "aa");  // 再按一次移除
+    CHECK(c.find("Streams")->maps == std::set<std::string>{"bb"});
+    CHECK(c.merge({{"Streams", {"bb", "cc"}}, {"New", {"dd"}}}) == 2);
+
+    Collections reloaded{file};
+    CHECK(reloaded.groups().size() == 3 && reloaded.groups()[0].name == "New");
+    CHECK(reloaded.find("Streams")->maps.size() == 2);
+    CHECK(reloaded.find("\xE8\xB7\xB3 jumps")->maps.empty());  // 空分組也會保留
+    reloaded.remove("Streams");
+    CHECK(Collections{file}.find("Streams") == nullptr);
+
+    ByteWriter w;
+    w.i32(20240101);
+    w.i32(2);
+    w.osuString("Fav");
+    w.i32(2);
+    w.osuString(std::string(32, 'a'));
+    w.osuString(std::string(32, 'b'));
+    w.osuString(std::string(200, 'n'));  // 長度超過 127：兩位元組 ULEB128
+    w.i32(0);
+    const fs::path db = dir / "collection.db";
+    std::ofstream(db, std::ios::binary) << w.data;
+    const auto groups = readOsuCollections(db);
+    CHECK(groups.size() == 2 && groups[0].maps.size() == 2 && groups[1].name.size() == 200);
+    std::ofstream(db, std::ios::binary) << w.data.substr(0, 40);
+    CHECK(readOsuCollections(db).empty() && readOsuCollections(dir / "none.db").empty());
 }
 
 void testSearch() {
@@ -1580,6 +1626,7 @@ int main() {
     testScroll();
     testStats();
     testSearch();
+    testCollections();
     testFavoritesAndRecent();
     testOfficialDifficulty();
     testRatingTracker();

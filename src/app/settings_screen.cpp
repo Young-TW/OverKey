@@ -30,8 +30,8 @@ int toStoredKey(int kittyCode) {
 void runSettings(Terminal& term, Settings& settings) {
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
-    // 前 10 項為數值欄位，之後每種鍵數一段（7K、6K、5K、4K）
-    constexpr int kNumNumeric = 10;
+    // 前 11 項為數值欄位，之後每種鍵數一段（7K、6K、5K、4K）
+    constexpr int kNumNumeric = 11;
     constexpr int kKeyCounts[] = {7, 6, 5, 4};
     constexpr int kNumKeyCols = 4;
     constexpr int kFieldBase[kNumKeyCols] = {kNumNumeric, kNumNumeric + 7,
@@ -103,6 +103,8 @@ void runSettings(Terminal& term, Settings& settings) {
             else if (selected == 9 && dir)
                 settings.judgeLineRow = std::clamp(
                     settings.judgeLineRow + dir, Settings::kJudgeRowMin, Settings::kJudgeRowMax);
+            else if (selected == 10 && dir)
+                settings.scrollVelocity = !settings.scrollVelocity;
             else if (selected >= kNumNumeric && (e.code == 13 || e.code == 32))
                 rebinding = selected;
         }
@@ -139,6 +141,7 @@ void runSettings(Terminal& term, Settings& settings) {
         row(8, "Max lane width", buf, y++);
         std::snprintf(buf, sizeof(buf), "%d rows up", settings.judgeLineRow);
         row(9, "Judgment line", buf, y++);
+        row(10, "Map scroll changes", settings.scrollVelocity ? "ON  (SV)" : "OFF (constant)", y++);
         ++y;
         // 鍵位區：4 個直欄（7K／6K／5K／4K），欄內由上往下為 Lane 1..N
         auto colRow = [&](int idx, const char* label, const std::string& val, int x, int ry) {

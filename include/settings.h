@@ -19,6 +19,8 @@ struct Settings {
     float noteScale = 1.0f;      // 音符厚度倍率
     int judgeLevel = 1;          // 判定難度：0=Easy 1=Normal 2=Hard
     bool judgeReleases = false;  // 長押尾端依放開時機判定
+    bool scrollVelocity = true;  // 套用譜面的 SV / BPM 變速；false = 等速捲動
+
     // 外觀
     int theme = 0;               // 軌道配色（見 ui_common 的 themes()）；最後一項為自訂
     std::array<int, 3> customColors{0x66BFFF, 0xEBEBEB, 0xFFCB00};  // 奇數軌、偶數軌、中央軌

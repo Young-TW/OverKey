@@ -67,6 +67,73 @@ bool isTopKey(const std::string& raw) {
     return !raw.empty() && raw[0] != ' ' && raw[0] != '\t' && raw[0] != '-';
 }
 
+double toDouble(const std::string& s, double fallback) {
+    try {
+        return std::stod(s);
+    } catch (...) {
+        return fallback;
+    }
+}
+
+void sortScrollData(Beatmap& map) {
+    const auto byTime = [](const auto& a, const auto& b) { return a.time < b.time; };
+    std::stable_sort(map.timingPoints.begin(), map.timingPoints.end(), byTime);
+    std::stable_sort(map.scrollPoints.begin(), map.scrollPoints.end(), byTime);
+}
+
+// osu [TimingPoints]：time,beatLength,meter,sampleSet,index,volume,uninherited,effects
+void parseOsuTimingPoint(const std::string& line, Beatmap& map) {
+    const auto comma = line.find(',');
+    if (comma == std::string::npos) return;
+    const double time = toDouble(line.substr(0, comma), 0.0);
+    const double beat = toDouble(line.substr(comma + 1), 0.0);
+    if (beat < 0.0) map.scrollPoints.push_back({time, std::clamp(-100.0 / beat, 0.01, 10.0)});
+    else if (beat > 0.0) map.timingPoints.push_back({time, std::clamp(beat, 6.0, 60000.0)});
+}
+
+// Quaver 的 TimingPoints / SliderVelocities 清單（只在頂層；TimingGroups 內的不支援）。
+// Quaver 省略值為 0 的欄位，因此預設皆為 0。
+class QuaScrollParser {
+public:
+    explicit QuaScrollParser(Beatmap& map) : map_(map) {}
+
+    void topKey(const std::string& t) {
+        flush();
+        section_ = t.rfind("TimingPoints:", 0) == 0       ? Section::Timing
+                   : t.rfind("SliderVelocities:", 0) == 0 ? Section::Scroll
+                                                          : Section::Other;
+        if (t.rfind("BPMDoesNotAffectScrollVelocity:", 0) == 0)
+            map_.bpmAffectsScroll = keyValue(t) != "true";
+        else if (t.rfind("InitialScrollVelocity:", 0) == 0)
+            map_.initialScroll = toDouble(keyValue(t), 1.0);
+    }
+    void line(std::string t) {
+        if (section_ == Section::Other) return;
+        if (t.rfind("- ", 0) == 0 || t == "-") {
+            flush();
+            active_ = true;
+            t = trim(t.substr(1));
+        }
+        if (t.rfind("StartTime:", 0) == 0) time_ = toDouble(keyValue(t), 0.0);
+        else if (t.rfind("Bpm:", 0) == 0 || t.rfind("Multiplier:", 0) == 0)
+            value_ = toDouble(keyValue(t), 0.0);
+    }
+    void flush() {
+        if (active_ && section_ == Section::Scroll) map_.scrollPoints.push_back({time_, value_});
+        if (active_ && section_ == Section::Timing && value_ > 0.0)
+            map_.timingPoints.push_back({time_, 60000.0 / value_});
+        active_ = false;
+        time_ = value_ = 0.0;
+    }
+
+private:
+    enum class Section { Other, Timing, Scroll };
+    Beatmap& map_;
+    Section section_ = Section::Other;
+    bool active_ = false;
+    double time_ = 0.0, value_ = 0.0;
+};
+
 Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
     Beatmap map;
     std::ifstream file(filename);
@@ -77,6 +144,7 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
 
     std::string line;
     bool inHit = false;
+    QuaScrollParser scroll{map};
     int keyCount = 0;
     bool active = false;
     int start = 0, lane = -1, end = -1;
@@ -104,12 +172,15 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
             else if (t.rfind("Title:", 0) == 0) map.title = stripQuotes(keyValue(t));
             else if (t.rfind("Mode:", 0) == 0) keyCount = quaKeyCount(keyValue(t));
             else if (isScratchLine(t)) ++keyCount;
+            scroll.topKey(t);
             inHit = (t.rfind("HitObjects:", 0) == 0);
             continue;
         }
-        if (!inHit) continue;
-
         std::string t = trim(line);
+        if (!inHit) {
+            scroll.line(t);
+            continue;
+        }
         if (t.rfind("- ", 0) == 0 || t == "-") {  // 新的 hit object
             flush();
             active = true;
@@ -128,6 +199,8 @@ Beatmap loadBeatmapQua(const std::filesystem::path& filename) {
         }
     }
     flush();
+    scroll.flush();
+    sortScrollData(map);
     if (keyCount > 0) map.keyCount = keyCount;
     return map;
 }
@@ -257,6 +330,8 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
                 } catch (...) {
                 }
             }
+        } else if (section == "[TimingPoints]") {
+            parseOsuTimingPoint(trimmed, map);
         } else if (section == "[HitObjects]") {
             std::stringstream ss(trimmed);
             std::string token;
@@ -286,6 +361,7 @@ Beatmap loadBeatmap(const std::filesystem::path& filename) {
     }
 
     if (keyCount > 0) map.keyCount = keyCount;
+    sortScrollData(map);
     return map;
 }
 

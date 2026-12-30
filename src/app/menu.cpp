@@ -19,6 +19,7 @@
 #include "note_renderer.h"
 #include "pp.h"
 #include "raii.h"
+#include "scroll.h"
 #include "search.h"
 #include "strutil.h"
 
@@ -65,6 +66,8 @@ struct BgLoad {
 struct MenuInfo {
     BeatmapInfo info;
     std::vector<ManiaNote> notes;  // 完整音符（F1 預覽用；摘要解析時順便載入）
+    ScrollMap scroll;
+    NotePositions positions;
     double quaverDiff = 0.0;
     double osuStar = 0.0;
 };
@@ -129,6 +132,7 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
     if (combo > 0)
         drawBigDigits(canvas, combo, originCol + playCells / 2, judgePxY / 2, kComboDim);
 
+    const double scrollNow = info->scroll.at(timeMs);
     const NoteRenderer renderer{canvas,   sprites,   placements, originCol, laneCells,
                                 keyCount, judgePxY, settings.noteShape, settings.noteScale, canvas.pxH()};
     // 音符（樣式跟隨設定的 noteShape/noteScale，與遊玩渲染相同）：已越線的視為命中不畫；
@@ -137,11 +141,13 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
         const ManiaNote& n = notes[i];
         const int last = (n.endTime > 0) ? n.endTime : n.startTime;
         if (last < timeMs) continue;
-        if (n.startTime > timeMs + approachMs + enterMs) continue;
+        const double head = info->positions.head[i] - scrollNow;
+        const double tail = info->positions.tail[i] - scrollNow;
+        if (std::min(head, tail) > approachMs + enterMs) continue;
         const bool holding = n.endTime > 0 && timeMs >= n.startTime;
         renderer.draw(n.column, n.endTime > 0,
-                      holding ? judgePxY : judgePxY - (n.startTime - timeMs) * pxPerMs,
-                      judgePxY - (n.endTime - timeMs) * pxPerMs, static_cast<int>(i) + 1);
+                      holding ? judgePxY : judgePxY - head * pxPerMs,
+                      judgePxY - tail * pxPerMs, static_cast<int>(i) + 1);
         if ((n.startTime > prevTimeMs && n.startTime <= timeMs) ||
             (n.endTime > 0 && n.endTime > prevTimeMs && n.endTime <= timeMs))
             flash[n.column] = now;
@@ -500,11 +506,14 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (!filtered.empty() && selected != infoFor && selected != infoLoadFor &&
             !infoLoad.valid() && sinceChange > 0.08) {
             infoLoadFor = selected;
-            infoLoad = loader.submit([p = entries[selected].path, group = mods.scoreGroup()] {
+            infoLoad = loader.submit([p = entries[selected].path, group = mods.scoreGroup(),
+                                       useSv = settings.scrollVelocity] {
                 MenuInfo mi;
                 mi.info = loadBeatmapInfo(p);
                 const Beatmap bm = loadBeatmap(p);
                 mi.notes = bm.notes;  // 留給 F1 預覽用
+                if (useSv) mi.scroll = ScrollMap{bm};
+                mi.positions = NotePositions{bm.notes, mi.scroll};
                 const Beatmap rated = applyRules(bm, group);
                 mi.quaverDiff = quaverDifficulty(rated.notes, rated.keyCount, group.rate);
                 mi.osuStar = osuStarRating(rated.notes, rated.keyCount, group.rate);

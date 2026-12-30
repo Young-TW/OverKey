@@ -18,6 +18,7 @@
 #include "raii.h"
 #include "rating_tracker.h"
 #include "result_screen.h"
+#include "scroll.h"
 
 using tui::kKeyDown;
 using tui::kKeyF3;
@@ -122,6 +123,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     PlaySession session(map.notes, rules);
     RatingTracker rating{map, rate, applyRules(original, group)};  // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
     const int keyCount = std::clamp(map.keyCount, 4, 7);
+    const ScrollMap scroll = settings.scrollVelocity ? ScrollMap{map} : ScrollMap{};
+    const NotePositions positions{session.notes(), scroll};
     const int* laneKeys = settings.laneKeys(keyCount).data();
     // 設定以實際毫秒計，換算到歌曲時間要乘上播放速度
     const double offset = settings.audioOffsetMs * rate;
@@ -468,15 +471,19 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                 canvas,   sprites,  placements,         originCol,          laneCells,
                 keyCount, judgePxY, settings.noteShape, settings.noteScale,
                 mods.hidden ? judgePxY * 55 / 100 : canvas.pxH()};
-            const double lastVisibleMs = drawTimeMs + (judgePxY + 64) / pxPerMs;
+            const double now = scroll.at(drawTimeMs);
+            const double farthest = now + (judgePxY + 64) / pxPerMs;  // 畫面上緣外的位置
             for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
                 const ManiaNote& n = notes[i];
-                if (n.startTime > lastVisibleMs) break;  // 依時間排序，之後都還在畫面上方
+                if (positions.head[i] > farthest) {
+                    if (scroll.monotonic()) break;  // 依時間排序，之後都還在畫面上方
+                    if (positions.tail[i] > farthest) continue;
+                }
                 if (session.stateOf(i) == NoteState::Done) continue;
                 const bool holding = session.stateOf(i) == NoteState::Holding;
                 renderer.draw(n.column, n.endTime > 0,
-                              holding ? judgePxY : judgePxY - (n.startTime - drawTimeMs) * pxPerMs,
-                              judgePxY - (n.endTime - drawTimeMs) * pxPerMs,
+                              holding ? judgePxY : judgePxY - (positions.head[i] - now) * pxPerMs,
+                              judgePxY - (positions.tail[i] - now) * pxPerMs,
                               static_cast<int>(i) + 1);
             }
 

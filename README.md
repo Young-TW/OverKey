@@ -30,6 +30,9 @@ and `.qua` formats.
   the star rating of the map up to now, Quaver rating uses the whole map's difficulty.
 - **Long notes**: hold through the end by default, or turn on *LN release* in the mod menu to
   be judged on when you let go.
+- **Scroll velocity**: follows the map's SV and BPM changes in both formats, including stops
+  and Quaver's reverse scrolling (Quaver timing groups are not supported). Turn it off in
+  the settings for constant speed.
 - **Smooth, constant-velocity scroll clock** (frame-delta driven, audio used only as a
   drift anchor — no judder from the quantized audio position).
 - **Song select** with metadata panel and **chorus preview** on hover (osu `PreviewTime`),

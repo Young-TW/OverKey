@@ -29,7 +29,7 @@ void NoteRenderer::draw(int column, bool isLong, double headY, double tailY, int
     const Rgb color = laneColor(column, keyCount);
     // 圖片無法裁切，整顆進入遮蔽區前就不畫
     auto sprite = [&](double y, int pid) {
-        if (y + sprites.radiusPx() <= clipPxY) sprites.place(placements, column, cx0, y, pid);
+        if (y > -sprites.radiusPx() && y + sprites.radiusPx() <= clipPxY) sprites.place(placements, column, cx0, y, pid);
     };
 
     if (isLong) {

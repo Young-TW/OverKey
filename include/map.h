@@ -11,12 +11,27 @@ struct ManiaNote {
     int endTime; // 若為長押則有值，否則為 -1
 };
 
+struct TimingPoint {
+    double time;
+    double beatLength;  // 一拍的毫秒數（恆為正）
+};
+struct ScrollPoint {
+    double time;
+    double multiplier;  // 捲動倍率（SV）；Quaver 可為 0 或負值
+};
+
 struct Beatmap {
     std::string title;          // [Metadata] Title
     std::string audioFilename;  // [General] AudioFilename（相對於 .osu 所在目錄）
     int keyCount = 7;           // 音軌數（[Difficulty] CircleSize）
     double overallDifficulty = 8.0;  // [Difficulty] OverallDifficulty（.qua 無此欄位，取 8）
     std::vector<ManiaNote> notes;
+
+    // 變速資料，依時間排序；換算見 ScrollMap
+    std::vector<TimingPoint> timingPoints;
+    std::vector<ScrollPoint> scrollPoints;
+    double initialScroll = 1.0;     // 第一個變速點之前的倍率（僅 bpmAffectsScroll=false 時使用）
+    bool bpmAffectsScroll = true;
 };
 
 // 譜面摘要，供選單顯示（不載入完整音符序列）

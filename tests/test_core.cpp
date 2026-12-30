@@ -18,6 +18,7 @@
 #include "pp.h"
 #include "rating_tracker.h"
 #include "scores.h"
+#include "scroll.h"
 #include "search.h"
 #include "settings.h"
 #include "stats.h"
@@ -619,6 +620,56 @@ void testStats() {
     CHECK(session.lanes()[2].units == 1 && session.lanes()[2].points == 0);
 }
 
+void testScroll() {
+    std::printf("scroll\n");
+    CHECK(ScrollMap{}.at(1234.5) == 1234.5 && ScrollMap{}.constant());
+
+    // osu：500ms/拍為主，2000ms 起 SV 2x，4000ms 換成 250ms/拍（SV 重設，速度 2x）
+    const fs::path dir = fs::temp_directory_path() / "overkey_test";
+    fs::create_directories(dir);
+    const fs::path osu = dir / "sv.osu";
+    {
+        std::ofstream f(osu, std::ios::trunc);
+        f << "osu file format v14\n\n[General]\nMode: 3\n\n[Difficulty]\nCircleSize:4\n"
+          << "OverallDifficulty:7.5\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n"
+          << "2000,-50,4,1,0,100,0,0\n3000,-200,4,1,0,100,0,0\n4000,250,4,1,0,100,1,0\n\n"
+          << "[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n64,192,5000,1,0,0:0:0:0:\n";
+    }
+    const Beatmap bm = loadBeatmap(osu);
+    CHECK(bm.overallDifficulty == 7.5);
+    CHECK(bm.timingPoints.size() == 2 && bm.scrollPoints.size() == 2);
+    const ScrollMap s{bm};
+    CHECK(!s.constant() && s.monotonic());
+    CHECK(s.at(-500) == -500 && s.at(1000) == 1000 && s.at(2000) == 2000);
+    CHECK(s.at(2500) == 3000 && s.at(3000) == 4000);
+    CHECK(s.at(4000) == 4500 && s.at(5000) == 6500);
+    const NotePositions p{bm.notes, s};
+    CHECK(p.head[1] == 6500 && p.tail[1] == 6500);
+
+    // Quaver：不受 BPM 影響、可倒退；省略的 Multiplier 代表 0（停住）
+    const fs::path qua = dir / "sv.qua";
+    {
+        std::ofstream f(qua, std::ios::trunc);
+        f << "Mode: Keys4\nBPMDoesNotAffectScrollVelocity: true\nInitialScrollVelocity: 0.5\n"
+          << "TimingPoints:\n- Bpm: 120\n- StartTime: 1000\n  Bpm: 240\n"
+          << "SliderVelocities:\n- StartTime: 1000\n  Multiplier: -1\n- StartTime: 2000\n"
+          << "HitObjects:\n- StartTime: 1000\n  Lane: 1\n- StartTime: 1500\n  Lane: 2\n"
+          << "  Type: Mine\n- Lane: 3\n";
+    }
+    const Beatmap q = loadBeatmap(qua);
+    CHECK(q.notes.size() == 2 && q.notes[1].column == 2 && q.notes[1].startTime == 0);
+    CHECK(q.timingPoints.size() == 2 && q.timingPoints[0].beatLength == 500.0);
+    const ScrollMap qs{q};
+    CHECK(!qs.monotonic());
+    CHECK(qs.at(1000) == 500 && qs.at(1500) == 0 && qs.at(2000) == -500 && qs.at(9000) == -500);
+
+    // BPM 不變、沒有 SV：視為等速
+    Beatmap flat;
+    flat.notes = {{0, 1000, -1}};
+    flat.timingPoints = {{0, 333.33}};
+    CHECK(ScrollMap{flat}.constant());
+}
+
 // 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
 // Quaver.API 0.0.5）對同一份音符算出。
 std::vector<ManiaNote> generatedChart(int keys, unsigned seed) {
@@ -1135,6 +1186,7 @@ int main() {
     testSongClockSync();
     testSongClockPastAudioEnd();
     testMods();
+    testScroll();
     testStats();
     testSearch();
     testFavoritesAndRecent();

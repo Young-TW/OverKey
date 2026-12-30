@@ -1,6 +1,7 @@
 #ifndef APP_GRAPHICS_H
 #define APP_GRAPHICS_H
 
+#include <cmath>
 #include <string>
 
 #include "kitty_gfx.h"

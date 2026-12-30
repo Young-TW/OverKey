@@ -61,11 +61,20 @@ and `.qua` formats.
   scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
 - **Play history**: the song panel shows your recent accuracy trend, and `h` opens every
   play of a map with an accuracy chart, rating and pp; `Enter` reopens any result screen.
-- **Judgment level** Easy / Normal / Hard (in the mod menu): widens or narrows OverKey's own
-  hit windows. Each level keeps its own best; pp and rating are not affected.
-- **Mods** (`m`): song rate 0.5x–2.0x, Mirror, Random, No LN, Hidden, Fail
-  (the song ends when health runs out) and Auto-play. Rates
-  and No LN are rated for what they are and keep separate bests; Auto-play is not recorded.
+- **Mods** (`m`):
+
+  | Mod | Effect | Best score |
+  |---|---|---|
+  | Rate | 0.5x–2.0x speed and pitch; difficulty, pp and rating follow | separate per rate |
+  | Mirror / Random | flip / shuffle the lanes | shared |
+  | No LN | long notes become taps; rated without them | separate |
+  | Hidden | notes vanish before the judgment line | shared |
+  | Fail | the song ends when health runs out | shared, failed runs excluded |
+  | Judgment | Easy / Normal / Hard hit windows; pp and rating unaffected | separate |
+  | LN release | long-note tails are judged on release | separate |
+  | Auto-play | watch a perfect play | not recorded |
+
+  Judgment and LN release are remembered; the rest resets when you quit.
 - **Statistics** (`t`): weighted pp and Quaver totals, best grades, top plays, activity and
   accuracy per lane, which shows the finger that lags behind.
 - **Practice mode** (`x`): pick a section on the density chart (the hardest part is
@@ -188,14 +197,14 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Quick retry | `` ` `` / `~` |
 | Scroll speed | `3` slower / `4` faster |
 | Settings (from menu) | `Tab` |
-| Mods (from menu) | `m` |
+| Mods (from menu) | `m`, then `↑` `↓` select / `←` `→` change / `a` auto-play / `r` reset all |
 | Search maps (in menu) | `/`, Esc clears |
 | Key-count filter (in menu) | `4` `5` `6` `7` |
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
-| Play history (in menu) | `h` |
+| Play history (in menu) | `h`, then `Enter` details / `w` watch replay |
 | Statistics (in menu) | `t` |
-| Practice a section (in menu) | `x` |
+| Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate |
 | Favorite / favorites only (in menu) | `f` / `F` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
 | Menu navigate | `↑↓` or `j k`, Enter, `q` |
@@ -221,6 +230,13 @@ include/map.h,  src/map.cpp       .osu parsing: loadBeatmap / loadBeatmapInfo / 
 include/pp.h, src/pp.cpp          star rating, pp and Quaver difficulty (official algorithms)
 include/rating_tracker.h, src/rating_tracker.cpp  judges input by osu!mania / Quaver rules
 include/library.h, src/library.cpp  song-list sort keys, group buckets, metric loading
+include/search.h, src/search.cpp  search query parsing and matching
+include/mods.h, src/mods.cpp      mods, play rules and score groups
+include/scores.h, src/scores.cpp  play history file, bests per map / rate / rules
+include/replay.h, src/replay.cpp  input recording
+include/practice.h, src/practice.cpp  practice section selection
+include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
+include/stats.h, src/stats.cpp    statistics across all plays
 include/metric_cache.h, src/metric_cache.cpp  menu state + sort/difficulty metrics disk cache
 include/map_import.h, src/map_import.cpp  background .osz/.qp unpacker (MapImporter, miniz)
 include/settings.*                Settings struct + load/save
@@ -228,7 +244,7 @@ include/tui.h, src/tui.cpp        terminal layer: raw mode, Kitty input, eighth-
 include/kitty_gfx.h, src/kitty_gfx.cpp  Kitty image placement (round notes, backgrounds)
 include/frame_pacer.h, src/frame_pacer.cpp  frame cadence and thread scheduling
 src/tui_main.cpp                  entry point and screen switching
-src/app/                          screens: menu, gameplay, settings, result + shared UI helpers
+src/app/                          screens: menu, gameplay, settings, mods, history, stats, ... + shared UI helpers
 include/rl_compat.h, src/rl_compat.cpp  raylib-compatible audio/image shim (miniaudio + stb)
 include/raii.h                    RAII wrappers for music/sound resources
 tests/test_core.cpp               unit tests for the logic core

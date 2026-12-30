@@ -488,6 +488,21 @@ def test_play(game, work):
     game.see("HISTORY")
     game.press(ESC)
     game.see("OVERKEY")
+    # 第二場：與最佳成績即時比分
+    game.resize(150, 45)
+    game.press(ENTER)
+    game.see("VS BEST")
+    game.press(ESC, DOWN, DOWN, ENTER)
+    game.see("OVERKEY")
+    game.press("t")
+    game.see("OSU PP TOTAL")
+    game.press(RIGHT)
+    game.see("LANE ACCURACY")
+    game.see("needs at least two plays")
+    if os.environ.get("SMOKE_SHOW"):
+        print(game.screen.text())
+    game.press(ESC)
+    game.see("OVERKEY")
     game.quit()
 
 

@@ -76,12 +76,15 @@ and `.qua` formats.
   | Auto-play | watch a perfect play | not recorded |
 
   Judgment and LN release are remembered; the rest resets when you quit.
-- **Statistics** (`t`): weighted pp and Quaver totals, best grades, top plays, activity and
-  accuracy per lane, which shows the finger that lags behind.
+- **Statistics** (`t`), for all plays or one key count: weighted pp and Quaver totals and how
+  they grew, best grades, top plays, activity and accuracy per lane, which shows the finger
+  that lags behind.
 - **Practice mode** (`x`): pick a section on the density chart (the hardest part is
   preselected), set the rate and loop it, with the accuracy of the last and best loop. While
   playing you can change the rate and move the loop's start or end to where you are. With a
   target accuracy set, every loop that reaches it speeds the song up by 0.05x.
+- **Race your best play**: the HUD shows how far you are ahead of or behind your best score at
+  the same moment, taken from its replay.
 - **Replays**: every finished play is saved to `replays/` (a few KB each). Press `w` in the
   history to watch it (pause, seek and change speed; the pressed keys light up), `d` to delete it. When the folder passes the *Replay storage* limit
   (200 MB by default) the oldest ones are removed; replays of your best plays are always kept.
@@ -210,7 +213,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | View best-run result (in menu) | `r` |
 | Play history (in menu) | `h`, then `Enter` details / `w` watch replay / `d` delete replay |
 | Watching a replay | `Space` pause / `←` `→` 5 s / `h` `l` 30 s / `↑` `↓` speed 0.25x–4x |
-| Statistics (in menu) | `t` |
+| Statistics (in menu) | `t`, then `←` `→` key count |
 | Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate / `t` `g` target; while playing `↑` `↓` rate / `←` `→` start or end here |
 | Favorite / favorites only (in menu) | `f` / `F` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
@@ -248,6 +251,7 @@ include/replay_store.h, src/replay_store.cpp  replay folder size limit
 include/calibration.h, src/calibration.cpp  audio offset from recent plays
 include/hitsounds.h, src/hitsounds.cpp  sample files of each note
 include/time_stretch.h, src/time_stretch.cpp  changes speed without changing pitch
+include/ghost.h, src/ghost.cpp    score of a replay over time
 include/practice.h, src/practice.cpp  practice section selection
 include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
 include/stats.h, src/stats.cpp    statistics across all plays

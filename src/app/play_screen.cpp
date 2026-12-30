@@ -12,6 +12,7 @@
 
 #include "fps_meter.h"
 #include "frame_pacer.h"
+#include "ghost.h"
 #include "graphics.h"
 #include "hit_sound_bank.h"
 #include "note_renderer.h"
@@ -98,6 +99,7 @@ private:
     void update();
     void feed(const ReplayEvent& e);
     void playAutoHits();
+    void loadGhost();
     void finishPlay();
     void restart();
     void jumpTo(double targetMs);  // 跳到歌曲的指定時間（跳過前奏、練習段落起點）
@@ -134,6 +136,7 @@ private:
     RatingTracker rating_;  // 與 session_ 吃同一串按鍵，依 osu / Quaver 規則各自判定
     NotePositions positions_;
     ScoreRecord prevBest_;
+    Ghost ghost_;  // 最佳成績的重播；沒有重播時為空
     bool recorded_ = false;  // 是否已提交本局成績
 
     Sound builtinHit_;
@@ -233,6 +236,14 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
     recording_.seed = prepared_.seed;
 
     if (practice) restart();
+    else loadGhost();
+}
+
+void PlayScreen::loadGhost() {
+    ghost_ = {};
+    if (scripted_ || !settings_.showGhost || prevBest_.replay.empty()) return;
+    const auto best = Replay::load(fs::path(kReplayDir) / prevBest_.replay);
+    if (best && best->mapHash == entry_.hash) ghost_ = Ghost{prepared_.original, *best};
 }
 
 // 依 map_ 準備打擊聲與腳本；譜面內容改變（練習段落）後須重做
@@ -346,6 +357,8 @@ void PlayScreen::restart() {
     if (recorded_) {  // 剛打完這局已入帳，重試是新的一場
         recorded_ = false;
         prevBest_ = scores_.best(entry_.hash, mods_.scoreGroup());
+        loadGhost();
+        prev_ = Clock::now();  // 讀檔耗時不得灌進歌曲時鐘
     }
     clock_ = SongClock{kLeadInMs};
     clock_.setRate(clockRate_);
@@ -682,6 +695,11 @@ void PlayScreen::drawHud(const PlayLayout& l) {
     canvas_.putText(1, 6, buf, kGray);
     canvas_.putText(1, 7, mods_.label(), kGold);
     if (scripted_) canvas_.putText(1, 8, replay_ ? "REPLAY" : "AUTO", kGold);
+    if (!ghost_.empty()) {
+        const int lead = session_.score() - ghost_.scoreAt(songTimeMs_);
+        std::snprintf(buf, sizeof(buf), "VS BEST %+d", lead);
+        canvas_.putText(1, 8, buf, lead >= 0 ? judgeRgb(Judgment::Great) : judgeRgb(Judgment::Miss));
+    }
     if (practice_) {
         std::snprintf(buf, sizeof(buf), "PRACTICE  loop %d", loops_ + 1);
         canvas_.putText(1, 9, buf, kGold);

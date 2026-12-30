@@ -8,23 +8,37 @@
 
 namespace {
 
-// 官方總分皆以 0.95^n 遞減加權（此處不含 osu! 的遊玩數加成）
-double weightedTotal(std::vector<double> values) {
-    std::sort(values.begin(), values.end(), std::greater<double>());
-    double total = 0.0, weight = 1.0;
-    for (const double v : values) {
-        total += v * weight;
-        weight *= 0.95;
+// 每張譜面的最佳值，由高到低。官方總分皆以 0.95^n 遞減加權（此處不含 osu! 的遊玩數加成）
+class WeightedList {
+public:
+    // 某張譜面的最佳值由 from 提高到 to（from 為 0 表示第一次）；沒有提高則不變
+    void raise(double from, double to) {
+        if (to <= from) return;
+        if (const auto it = std::find(values_.begin(), values_.end(), from); it != values_.end())
+            values_.erase(it);
+        values_.insert(std::upper_bound(values_.begin(), values_.end(), to, std::greater<double>()),
+                       to);
     }
-    return total;
-}
+    double total() const {
+        double sum = 0.0, weight = 1.0;
+        for (const double v : values_) {
+            sum += v * weight;
+            weight *= 0.95;
+            if (weight < 1e-9) break;
+        }
+        return sum;
+    }
+
+private:
+    std::vector<double> values_;
+};
 
 }  // namespace
 
 PlayerStats computeStats(
     const std::vector<ScoreRecord>& records,
     const std::function<std::optional<RatedDifficulty>(const ScoreRecord&)>& difficultyOf,
-    std::int64_t now) {
+    std::int64_t now, int keyCount, const std::function<int(const ScoreRecord&)>& keyCountOf) {
     struct MapBest {
         int grade = 0;
         double quaver = 0.0;
@@ -40,7 +54,10 @@ PlayerStats computeStats(
     std::array<std::array<LaneSum, kMaxKeys>, kMaxKeys + 1> laneSums{};
     double accSum = 0.0;
 
+    WeightedList osuBests, quaverBests;
+
     for (const ScoreRecord& r : records) {
+        if (keyCount != 0 && keyCountOf(r) != keyCount) continue;
         ++s.plays;
         for (std::size_t i = 0; i + 1 < r.counts.size(); ++i) s.hits += r.counts[i];
         if (r.playedAt > 0) {
@@ -68,22 +85,22 @@ PlayerStats computeStats(
         const auto diff = difficultyOf(r);
         if (!diff) continue;
         const RatingEstimate e = makeRating(diff->quaver, diff->osu, r.quaverCounts, r.osuCounts);
+        quaverBests.raise(best.quaver, e.quaverRating);
+        osuBests.raise(std::max(0.0, best.top.osuPP), e.osuPP);
+        s.progress.push_back({r.playedAt, osuBests.total(), quaverBests.total()});
         best.quaver = std::max(best.quaver, e.quaverRating);
         if (e.osuPP > best.top.osuPP) best.top = {&r, e.quaverRating, e.osuPP};
     }
 
     s.maps = static_cast<int>(maps.size());
     if (s.plays > s.failed) s.averageAccuracy = accSum / (s.plays - s.failed);
-    std::vector<double> quaver, osu;
     for (const auto& [hash, m] : maps) {
         if (m.grade > 0) ++s.grades[static_cast<std::size_t>(6 - m.grade)];
         if (!m.top.record) continue;
-        quaver.push_back(m.quaver);
-        osu.push_back(m.top.osuPP);
         s.top.push_back(m.top);
     }
-    s.quaverTotal = weightedTotal(std::move(quaver));
-    s.osuTotal = weightedTotal(std::move(osu));
+    s.quaverTotal = quaverBests.total();
+    s.osuTotal = osuBests.total();
     std::sort(s.top.begin(), s.top.end(), [](const auto& a, const auto& b) {
         return a.osuPP != b.osuPP ? a.osuPP > b.osuPP : a.record < b.record;
     });

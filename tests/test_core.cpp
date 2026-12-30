@@ -11,6 +11,7 @@
 #include "calibration.h"
 #include "favorites.h"
 #include "frame_pacer.h"
+#include "ghost.h"
 #include "hitsounds.h"
 #include "kitty_gfx.h"
 #include "library.h"
@@ -706,6 +707,14 @@ void testStats() {
     CHECK(s.grades[0] == 1 && s.grades[1] == 1 && s.grades[2] == 1);  // a=SS gone=S b=A
     CHECK(s.top.size() == 2 && s.top[0].record->accuracy == 100.0);
     CHECK(std::abs(s.osuTotal - (s.top[0].osuPP + 0.95 * s.top[1].osuPP)) < 1e-9);
+    CHECK(s.progress.size() == 3 && s.progress.back().osuTotal == s.osuTotal);
+    CHECK(s.progress.back().quaverTotal == s.quaverTotal);
+    CHECK(s.progress[0].osuTotal < s.progress[1].osuTotal);  // 同一張譜面刷新最佳：取代而非累加
+    CHECK(std::abs(s.progress[1].osuTotal - s.top[0].osuPP) < 1e-9);
+    const auto rated = [](const ScoreRecord&) { return std::optional<RatedDifficulty>{{10.0, 4.0}}; };
+    CHECK(computeStats(records, rated, now, 4).plays == 5);
+    CHECK(computeStats(records, rated, now, 7).plays == 0);
+    CHECK(computeStats(records, rated, now, 7, [](const ScoreRecord& r) { return r.mapHash == "b" ? 7 : 4; }).plays == 1);
     CHECK(s.playsPerDay[29] == 3 && s.playsPerDay[27] == 1);
     CHECK(s.lanes[4][1].accuracy == 50.0 && s.lanes[4][1].meanErrMs == 10.0);
     CHECK(s.lanes[4][0].notes == 0 && s.lanes[7][1].notes == 0);
@@ -1018,6 +1027,25 @@ void testReplay() {
     CHECK(a.score() > 0 && a.count(Judgment::Miss) > 0);
     CHECK(a.score() == b.score() && a.accuracy() == b.accuracy());
     CHECK(a.histogram() == b.histogram() && a.meanErrorMs() == b.meanErrorMs());
+
+    // 即時比分：每個時刻的分數與實際打到該時刻時相同，結尾等於總分
+    const Ghost ghost{map, r};
+    CHECK(!ghost.empty() && Ghost{}.empty() && Ghost{}.scoreAt(1e9) == 0);
+    CHECK(ghost.scoreAt(-1000) == 0 && ghost.scoreAt(1e9) == a.score());
+    PlaySession live(r.mods.apply(map, r.seed).notes, r.mods.playRules());
+    std::size_t nextEvent = 0;
+    bool same = true;
+    for (double t = 0; t < 60000.0; t += 3.0) {
+        for (; nextEvent < r.events.size() && r.events[nextEvent].timeMs <= t; ++nextEvent) {
+            const ReplayEvent& e = r.events[nextEvent];
+            live.advance(e.timeMs);
+            if (e.press) live.press(e.lane, e.timeMs);
+            else live.release(e.lane, e.timeMs);
+        }
+        live.advance(t);
+        same = same && live.score() == ghost.scoreAt(t);
+    }
+    CHECK(same);
 
     { std::ofstream(f, std::ios::trunc) << "garbage"; }
     CHECK(!Replay::load(f).has_value());

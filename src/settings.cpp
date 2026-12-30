@@ -48,6 +48,8 @@ Settings loadSettings(const std::filesystem::path& file) {
                 s.judgeLevel = std::clamp(std::stoi(val), 0, 2);
             } else if (key == "judgeReleases") {
                 s.judgeReleases = std::stoi(val) != 0;
+            } else if (key == "showGhost") {
+                s.showGhost = std::stoi(val) != 0;
             } else if (key == "keepPitch") {
                 s.keepPitch = std::stoi(val) != 0;
             } else if (key == "mapHitSounds") {
@@ -100,6 +102,7 @@ void saveSettings(const Settings& s, const std::filesystem::path& file) {
     out << "noteScale=" << s.noteScale << "\n";
     out << "judgeLevel=" << s.judgeLevel << "\n";
     out << "judgeReleases=" << (s.judgeReleases ? 1 : 0) << "\n";
+    out << "showGhost=" << (s.showGhost ? 1 : 0) << "\n";
     out << "keepPitch=" << (s.keepPitch ? 1 : 0) << "\n";
     out << "mapHitSounds=" << (s.mapHitSounds ? 1 : 0) << "\n";
     out << "scrollVelocity=" << (s.scrollVelocity ? 1 : 0) << "\n";

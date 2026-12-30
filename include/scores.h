@@ -32,6 +32,7 @@ struct ScoreRecord {
     std::string grade = "-";
     int maxCombo = 0;
     bool valid = false;      // 是否有實際紀錄
+    bool failed = false;     // 中途失敗：留在歷史，但不列入最佳
 
     // ---- v2 延伸（選單回放完整結算畫面用）；舊存檔無此資料時保持預設零值 ----
     std::array<int, kCountFields> counts{};  // 各判定等級次數（Perfect..Miss）

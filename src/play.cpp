@@ -10,6 +10,7 @@ namespace {
 constexpr Judgment kTiers[] = {Judgment::Perfect, Judgment::Great, Judgment::Good,
                                Judgment::Bad};
 constexpr double kHitWindowMs = PlaySession::kWindowMs.back();  // 最大判定視窗
+constexpr double kHealth[] = {0, 0.5, 0.2, -1.5, -4.0, -6.0};  // 每次判定的血量增減
 constexpr int kPoints[] = {0, 300, 200, 100, 50, 0};        // 對應 Judgment 列舉
 constexpr double kReleaseLenience = 1.5;                    // 尾端判定窗的放寬倍數
 constexpr double kEndPadMs = 1500.0;                        // 最後音符後到結算的餘量
@@ -191,6 +192,8 @@ void PlaySession::addJudgment(Judgment j) {
     if (j == Judgment::None) return;
     lastJudge_ = j;
     ++counts_[static_cast<int>(j)];
+    health_ = std::clamp(health_ + kHealth[static_cast<int>(j)], 0.0, 100.0);
+    depleted_ = depleted_ || health_ <= 0.0;
     const int pts = kPoints[static_cast<int>(j)];
     score_ += pts;
     pointsAccum_ += pts;

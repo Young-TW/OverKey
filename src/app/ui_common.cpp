@@ -21,12 +21,13 @@ constexpr uint8_t kDigitFont[10][5] = {
 };
 
 // 大字母點陣（3x5）：結算評級（SS/S/A/B/C/D）用
-constexpr uint8_t kLetterFont[5][5] = {
+constexpr uint8_t kLetterFont[6][5] = {
     {0b111, 0b100, 0b111, 0b001, 0b111},  // S
     {0b010, 0b101, 0b111, 0b101, 0b101},  // A
     {0b110, 0b101, 0b110, 0b101, 0b110},  // B
     {0b011, 0b100, 0b100, 0b100, 0b011},  // C
     {0b110, 0b101, 0b101, 0b101, 0b110},  // D
+    {0b111, 0b100, 0b111, 0b100, 0b100},  // F
 };
 
 const uint8_t* bigGlyphOf(char c) {
@@ -37,6 +38,7 @@ const uint8_t* bigGlyphOf(char c) {
         case 'B': return kLetterFont[2];
         case 'C': return kLetterFont[3];
         case 'D': return kLetterFont[4];
+        case 'F': return kLetterFont[5];
         default: return nullptr;
     }
 }
@@ -107,7 +109,7 @@ void drawBigDigits(PixelCanvas& canvas, int value, int cx, int cyPx, Rgb color, 
 Rgb gradeRgb(const char* g) {
     if (g[0] == 'S') return kGold;
     if (g[0] == 'A') return {0, 228, 48};
-    if (g[0] == 'D') return {230, 41, 55};
+    if (g[0] == 'D' || g[0] == 'F') return {230, 41, 55};
     return kSky;
 }
 

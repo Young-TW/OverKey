@@ -90,6 +90,8 @@ public:
     NoteState stateOf(std::size_t i) const { return state_[i]; }
     int score() const { return score_; }
     int combo() const { return combo_; }
+    double health() const { return health_; }     // 0..100
+    bool depleted() const { return depleted_; }   // 血量曾歸零（是否算失敗由前端決定）
     int maxCombo() const { return maxCombo_; }
     int count(Judgment j) const { return counts_[static_cast<int>(j)]; }
     Judgment lastJudgment() const { return lastJudge_; }
@@ -117,6 +119,8 @@ private:
 
     int score_ = 0;
     int combo_ = 0;
+    double health_ = 100.0;
+    bool depleted_ = false;
     int maxCombo_ = 0;
     int totalUnits_ = 0;
     long long pointsAccum_ = 0;

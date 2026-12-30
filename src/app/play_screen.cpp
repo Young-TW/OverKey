@@ -158,6 +158,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     std::string out;
     bool playing = true;
     bool paused = false;
+    bool failed = false;
     int pauseSel = 0;  // 0 Resume / 1 Retry / 2 Quit
 
     std::array<Clock::time_point, 7> flashAt{};  // 各軌道最近命中時間
@@ -229,6 +230,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         songTimeMs = -kLeadInMs;
         playing = true;
         paused = false;
+        failed = false;
     };
 
     PlacementDiff placements;
@@ -395,8 +397,10 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     if (autoHits[nextAutoHit] >= now) anyHit = true;  // 跳過前奏時不補發
             }
             if (anyHit) PlaySound(hitSound);
-            if (session.finished(songTimeMs)) {
+            failed = mods.failing && session.depleted();
+            if (failed || session.finished(songTimeMs)) {
                 playing = false;
+                if (failed && musicStarted) StopMusicStream(music.get());
                 if (!recorded && !mods.autoPlay && session.score() > 0) {
                     ScoreRecord rec;
                     rec.mapHash = entry.hash;
@@ -406,7 +410,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     rec.mods = mods.displayTags();
                     rec.score = session.score();
                     rec.accuracy = session.accuracy();
-                    rec.grade = session.grade();
+                    rec.grade = failed ? "F" : session.grade();
+                    rec.failed = failed;
                     rec.maxCombo = session.maxCombo();
                     rec.counts = {session.count(Judgment::Perfect),
                                   session.count(Judgment::Great),
@@ -522,6 +527,15 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             }
             // 右側垂直命中誤差條
             drawErrorMeter(canvas, errMarks, frameStart, originCol, playCells, rules.windowScale);
+            if (mods.failing) {  // 血量條：軌道左側，由下往上
+                const double h = session.health() / 100.0;
+                const Rgb c = h > 0.5 ? judgeRgb(Judgment::Great)
+                                      : (h > 0.25 ? kGold : judgeRgb(Judgment::Miss));
+                const int x = originCol - 2;
+                canvas.fillRect(x, 0, x, judgePxY, kScrollTrack);
+                if (h > 0.0)
+                    canvas.fillRect(x, judgePxY - (int)std::lround(h * judgePxY), x, judgePxY, c);
+            }
             // 暫停選單（疊在凍結畫面上）
             if (paused) {
                 const int cx = term.cols() / 2;
@@ -539,11 +553,11 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             // 結算（與選單歷史回放共用 drawResultScreen）
             ResultScreenData rd;
             rd.title = map.title.empty() ? entry.label : map.title;
-            rd.grade = session.grade();
+            rd.grade = failed ? "F" : session.grade();
             rd.accuracy = session.accuracy();
             rd.score = session.score();
             rd.maxCombo = session.maxCombo();
-            rd.rating = rating.final();
+            rd.rating = failed ? rating.live(songTimeMs) : rating.final();
             rd.mods = mods.label();
             rd.counts = {session.count(Judgment::Perfect), session.count(Judgment::Great),
                          session.count(Judgment::Good), session.count(Judgment::Bad),
@@ -556,6 +570,9 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             if (mods.autoPlay) {
                 rd.footer = "AUTO  -  not recorded";
                 rd.footerColor = kGold;
+            } else if (failed) {
+                rd.footer = "FAILED";
+                rd.footerColor = judgeRgb(Judgment::Miss);
             } else if (prevBest.valid && session.score() > prevBest.score) {
                 rd.footer = "NEW RECORD!";  // 破紀錄：金字 + 暗金底條
                 rd.footerColor = kGold;

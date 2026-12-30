@@ -210,6 +210,19 @@ void testRateWindows() {
     CHECK(s.histogram()[25] == 1);  // 直方圖同樣以實際毫秒計（30ms → 第 25 格）
 }
 
+void testHealth() {
+    std::printf("health\n");
+    std::vector<ManiaNote> notes;
+    for (int i = 0; i < 20; ++i) notes.push_back({0, 1000 + i * 500, -1});
+    PlaySession s(notes);
+    s.press(0, 1000);
+    CHECK(s.health() == 100.0);  // 不超過上限
+    s.advance(5000);
+    CHECK(s.health() < 100.0 && !s.depleted());
+    s.advance(20000);
+    CHECK(s.health() == 0.0 && s.depleted());
+}
+
 void testJudgeLevels() {
     std::printf("judge levels\n");
     auto judgeAt = [](JudgeLevel level, double t) {
@@ -423,12 +436,15 @@ void testScores() {
         r.group = fast.scoreGroup();
         r.score = 700;
         CHECK(sb.add(r));
+        r.failed = true;
+        r.score = 9999;
+        CHECK(!sb.add(r));  // 失敗的場次不會成為最佳
         CHECK(sb.best("00ff", fast.scoreGroup()).score == 700 && sb.best("00ff").score == 1500);
     }
     {
         const ScoreBook sb(f);  // 重載
         const auto h = sb.history("00ff");
-        CHECK(h.size() == 4 && h[0].score == 1000 && h[1].score == 800);
+        CHECK(h.size() == 5 && h[4].failed && h[0].score == 1000 && h[1].score == 800);
         CHECK(h[3].group == (ScoreGroup{1.5, ""}));
         const ScoreRecord r = sb.best("00ff");
         CHECK(r.valid && r.score == 1500 && r.grade == "A" && r.playedAt == 1700000000);
@@ -1004,6 +1020,7 @@ int main() {
     testJudgmentTiers();
     testHitEventError();
     testRateWindows();
+    testHealth();
     testJudgeLevels();
     testScoringAndMiss();
     testLongNote();

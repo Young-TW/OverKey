@@ -166,13 +166,14 @@ void runModMenu(Terminal& term, Mods& mods) {
         {"Random", "shuffle the lanes, different every play", &mods.random},
         {"No LN", "turn long notes into taps (ranked separately)", &mods.noLongNotes},
         {"Hidden", "notes vanish before the judgment line", &mods.hidden},
+        {"Fail", "end the song when health runs out", &mods.failing},
         {"Judgment", "hit window size (ranked separately; pp and rating unaffected)", nullptr},
         {"LN release", "judge when you let go of long notes (ranked separately)",
          &mods.judgeReleases},
         {"Auto-play", "watch a perfect play, not recorded", &mods.autoPlay},
     };
     constexpr int kItems = static_cast<int>(std::size(items));
-    constexpr int kJudgeItem = 5;
+    constexpr int kJudgeItem = 6;
     constexpr const char* kJudgeNames[] = {"EASY", "NORMAL", "HARD"};
 
     PixelCanvas canvas(term.cols(), term.rows());

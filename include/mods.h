@@ -20,6 +20,7 @@ struct Mods {
     bool random = false;    // 隨機重排軌道
     bool noLongNotes = false;
     bool hidden = false;    // 音符接近判定線前消失
+    bool failing = false;   // 血量歸零即結束
     bool judgeReleases = false;  // 長押尾端依放開時機判定
     JudgeLevel judge = JudgeLevel::Normal;  // OverKey 自身的判定窗；不影響 pp / rating
 

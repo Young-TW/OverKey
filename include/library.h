@@ -1,6 +1,7 @@
 #ifndef LIBRARY_H
 #define LIBRARY_H
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -19,7 +20,9 @@
 //    相鄰同名視為同組。
 
 // 排序鍵（循環順序固定；nextSortKey 依此繞行）
-enum class SortKey { Title, Difficulty, Grade, Length, Notes };
+// 數值會存進快取檔，新增項目只能加在最後
+enum class SortKey { Title, Difficulty, Grade, Length, Notes, Recent };
+inline constexpr SortKey kLastSortKey = SortKey::Recent;
 
 const char* sortKeyName(SortKey k);  // 顯示用名稱（"TITLE"、"DIFFICULTY"、...）
 SortKey nextSortKey(SortKey k);
@@ -43,17 +46,19 @@ struct SortRow {
     const std::string* label;
     const MapMetrics* metrics;
     const ScoreRecord* best;
+    std::int64_t lastPlayed = 0;  // unix 秒；0 = 沒玩過
 };
 
 // 等第排序值：無紀錄 0，D=1 ... SS=6。best 為 nullptr 或 !valid 皆視為無紀錄。
 int gradeRank(const ScoreRecord* best);
 
-// 嚴格弱序：canonical（Title A→Z、難度易→難、等第佳→差、長度短→長、音符少→多），
+// 嚴格弱序：canonical（Title A→Z、難度易→難、等第佳→差、長度短→長、音符少→多、最近玩過→較久），
 // asc=false 反轉；缺資料者一律墊底（不受方向影響）；同值以 label 不區分大小寫破平局。
 bool sortRowLess(SortKey k, bool asc, const SortRow& a, const SortRow& b);
 
 // 群組標頭名稱：同排序鍵下相鄰同名視同組（如 "SS"、"2 - 4 ★"、"UNPLAYED"、"#"）。
-std::string groupName(SortKey k, const SortRow& row);
+// now 為目前的 unix 秒，僅 Recent 使用。
+std::string groupName(SortKey k, const SortRow& row, std::int64_t now = 0);
 
 // ---- 鍵數篩選器（4K–7K 各一個開關，bitmask；選單用）----
 // bit k 代表 kK 顯示與否；kKeyFilterMin..kKeyFilterMax 以外不屬支援範圍。

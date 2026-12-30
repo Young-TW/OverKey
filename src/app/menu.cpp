@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <future>
 #include <memory>
 #include <optional>
@@ -65,6 +66,8 @@ struct MenuInfo {
     double quaverDiff = 0.0;
     double osuStar = 0.0;
 };
+
+constexpr Rgb kFavorite{255, 110, 150};
 
 // 選單預覽（F1）版面常數
 constexpr double kPreviewFadeSec = 0.18;  // 自動命中閃光漸淡秒數（同遊玩閃光）
@@ -179,7 +182,7 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
 int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             const Settings& settings, const Mods& mods, ScoreBook& scores,
             MapImporter& importer, const fs::path& mapsDir, SortKey& sortKey, bool& sortAsc,
-            int& keyFilter, MenuCache& cache) {
+            int& keyFilter, MenuCache& cache, Favorites& favorites, bool& favoritesOnly) {
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
     Loader loader;  // 常駐背景載入執行緒
@@ -231,18 +234,23 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
     // 每譜面最佳成績的快取：等第排序／分組與列首等第徽標共用。scores 在選單期間不會
     // 變動（打完譜回選單會整個重建 runMenu），只在譜面數量變動時整批重查。
     std::vector<ScoreRecord> bests;
+    std::vector<std::int64_t> lastPlayed;
     auto refilter = [&] {
         if (bests.size() != entries.size()) {
             bests.assign(entries.size(), ScoreRecord{});
-            for (int i = 0; i < static_cast<int>(entries.size()); ++i)
+            lastPlayed.assign(entries.size(), 0);
+            for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
                 bests[i] = scores.best(entries[i].hash, mods.scoreGroup());
+                lastPlayed[i] = scores.lastPlayed(entries[i].hash);
+            }
         }
         auto rowOf = [&](int i) {
-            return SortRow{&entries[i].label, &entries[i].metrics, &bests[i]};
+            return SortRow{&entries[i].label, &entries[i].metrics, &bests[i], lastPlayed[i]};
         };
         filtered.clear();
         for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
             if (!keyFilterAllows(keyFilter, entries[i].keyCount)) continue;
+            if (favoritesOnly && !favorites.contains(entries[i].hash)) continue;
             if (query.empty() || strutil::icontains(entries[i].label, query))
                 filtered.push_back(i);
         }
@@ -252,9 +260,10 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         // 重建顯示列（搜尋中不插群組標頭，維持平清單）
         rows.clear();
         std::string lastGroup;
+        const std::int64_t now = std::time(nullptr);
         for (const int idx : filtered) {
             if (query.empty()) {
-                std::string g = groupName(sortKey, rowOf(idx));
+                std::string g = groupName(sortKey, rowOf(idx), now);
                 if (g != lastGroup) {
                     rows.push_back(MenuRow{-1, g});
                     lastGroup = std::move(g);
@@ -341,9 +350,9 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                     continue;
                 }
                 // 可列印字元與 unicode codepoint（kitty CSI-u）；排除 PUA 功能鍵
-                if (e.code >= 32 && !(e.code >= 0xD800 && e.code <= 0xF8FF) &&
-                    e.code <= 0x10FFFF) {
-                    strutil::appendUtf8(query, static_cast<uint32_t>(e.code));
+                const int ch = e.text();
+                if (ch >= 32 && !(ch >= 0xD800 && ch <= 0xF8FF) && ch <= 0x10FFFF) {
+                    strutil::appendUtf8(query, static_cast<uint32_t>(ch));
                     filterDirty = true;
                 }
                 continue;
@@ -374,8 +383,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 continue;
             }
             if (e.code == '/') { searching = true; continue; }
-            if (e.code == 's' || e.code == 'S') {  // s 換排序鍵；S（Shift+s）反轉方向
-                if (e.code == 's') sortKey = nextSortKey(sortKey);
+            if (e.text() == 's' || e.text() == 'S') {  // s 換排序鍵；S（Shift+s）反轉方向
+                if (e.text() == 's') sortKey = nextSortKey(sortKey);
                 else sortAsc = !sortAsc;
                 *metricStop = true;   // 停掉舊批次；未完成的工作會快速返回
                 metricJobs.clear();
@@ -407,7 +416,17 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 pvBgFor = -1;
                 continue;
             }
+            if (e.text() == 'F') {
+                favoritesOnly = !favoritesOnly;
+                filterDirty = true;
+                continue;
+            }
             if (filtered.empty()) continue;
+            if (e.code == 'f') {
+                favorites.toggle(entries[selected].hash);
+                if (favoritesOnly) filterDirty = true;
+                continue;
+            }
             if (e.code == 'j' || e.code == kKeyDown) stepSel(1);
             if (e.code == 'k' || e.code == kKeyUp) stepSel(-1);
             if (e.code == 'r' && scores.best(entries[selected].hash, mods.scoreGroup()).valid)
@@ -695,8 +714,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         canvas.putText(2, 1, "OVERKEY  (TUI)", kGold);
         canvas.putText(2, 2,
                        searching ? "type to filter   enter play   esc clear"
-                                 : "enter play  r best  h history  p preview  / search  s/S sort  "
-                                   "4-7 keys  m mods  tab settings  q quit",
+                                 : "enter play  r best  h history  p preview  f favorite  F favorites only  "
+                                   "/ search  s/S sort  4-7 keys  m mods  tab settings  q quit",
                        kGray);
         {  // 鍵數篩選指示（右側）：亮金＝顯示、灰＝隱藏
             int x = term.cols() - 2 - (kKeyFilterMax - kKeyFilterMin + 1) * 3;
@@ -732,6 +751,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                           sortAsc ? "asc" : "desc");
             std::string line = sbuf;
             line += cbuf;
+            if (favoritesOnly) line += "   favorites only";
             if (metricScanning && metricTotal > 0) {
                 char abuf[32];
                 const int done = metricTotal - static_cast<int>(metricJobs.size());
@@ -746,7 +766,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
 
         if (rows.empty()) {
             canvas.putText(2, 4,
-                           query.empty() ? "no mania 4K-7K maps found" : "no match",
+                           favoritesOnly ? "no favorites here - F shows all maps"
+                           : query.empty() ? "no mania 4K-7K maps found" : "no match",
                            judgeRgb(Judgment::Miss));
         } else {
             const int top = 4;
@@ -782,7 +803,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 const ScoreRecord& best = bests[r.entry];
                 if (best.valid)
                     canvas.putText(3, top + i, best.grade, gradeRgb(best.grade.c_str()));
-                constexpr int kLabelX = 6;  // cx 3..4 等第（SS 最寬 2 格），cx 5 留白
+                if (favorites.contains(en.hash)) canvas.putText(5, top + i, "\xE2\x99\xA5", kFavorite);
+                constexpr int kLabelX = 7;  // cx 3..4 等第（SS 最寬 2 格）、cx 5 收藏、cx 6 留白
                 // 右側資訊：已快取的難度值（色階著色） + 鍵數標籤
                 char right[24];
                 if (en.metrics.quaverDiff)

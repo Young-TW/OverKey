@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 
+#include "favorites.h"
 #include "frame_pacer.h"
 #include "kitty_gfx.h"
 #include "library.h"
@@ -513,6 +514,32 @@ void testMods() {
     CHECK(applyRules(map, {}).notes[1].endTime == 400);
 }
 
+void testFavoritesAndRecent() {
+    std::printf("favorites / recent\n");
+    const fs::path f = fs::temp_directory_path() / "overkey_test" / "fav.txt";
+    fs::create_directories(f.parent_path());
+    fs::remove(f);
+    {
+        Favorites fav(f);
+        CHECK(fav.toggle("aa") && fav.toggle("bb"));
+        CHECK(!fav.toggle("aa") && !fav.contains("aa"));
+        CHECK(!fav.toggle(""));
+    }
+    CHECK(Favorites(f).contains("bb") && Favorites(f).size() == 1);
+
+    const std::string a = "A", b = "B", c = "C";
+    const MapMetrics none;
+    const std::int64_t now = 1000 * 86400;
+    const SortRow recent{&b, &none, nullptr, now - 3600}, old{&a, &none, nullptr, 5};
+    const SortRow never{&c, &none, nullptr, 0};
+    CHECK(sortRowLess(SortKey::Recent, true, recent, old));
+    CHECK(sortRowLess(SortKey::Recent, false, old, recent));
+    CHECK(sortRowLess(SortKey::Recent, false, old, never));  // 沒玩過的恆在最後
+    CHECK(groupName(SortKey::Recent, recent, now) == "LAST 24 HOURS");
+    CHECK(groupName(SortKey::Recent, old, now) == "OLDER");
+    CHECK(groupName(SortKey::Recent, never, now) == "NEVER PLAYED");
+}
+
 // 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
 // Quaver.API 0.0.5）對同一份音符算出。
 std::vector<ManiaNote> generatedChart(int keys, unsigned seed) {
@@ -929,7 +956,7 @@ void testLibrary() {
     // 介面完整性
     CHECK(std::string(sortKeyName(SortKey::Title)) == "TITLE");
     SortKey k = SortKey::Title;
-    for (int i = 0; i < 5; ++i) k = nextSortKey(k);
+    for (int i = 0; i <= static_cast<int>(kLastSortKey); ++i) k = nextSortKey(k);
     CHECK(k == SortKey::Title);
 }
 
@@ -1029,6 +1056,7 @@ int main() {
     testSongClockSync();
     testSongClockPastAudioEnd();
     testMods();
+    testFavoritesAndRecent();
     testOfficialDifficulty();
     testRatingTracker();
     testScores();

@@ -13,12 +13,13 @@ const char* sortKeyName(SortKey k) {
         case SortKey::Grade: return "GRADE";
         case SortKey::Length: return "LENGTH";
         case SortKey::Notes: return "NOTES";
+        case SortKey::Recent: return "RECENTLY PLAYED";
     }
     return "";
 }
 
 SortKey nextSortKey(SortKey k) {
-    return static_cast<SortKey>((static_cast<int>(k) + 1) % (static_cast<int>(SortKey::Notes) + 1));
+    return static_cast<SortKey>((static_cast<int>(k) + 1) % (static_cast<int>(kLastSortKey) + 1));
 }
 
 bool sortNeedsInfo(SortKey k) { return k == SortKey::Length || k == SortKey::Notes; }
@@ -82,6 +83,7 @@ bool metricsMissing(SortKey k, const SortRow& r) {
         case SortKey::Grade: return gradeRank(r.best) == 0;
         case SortKey::Length: return !r.metrics->info.has_value();
         case SortKey::Notes: return !r.metrics->info.has_value();
+        case SortKey::Recent: return r.lastPlayed == 0;
     }
     return false;
 }
@@ -102,6 +104,8 @@ int canonicalCmp(SortKey k, const SortRow& a, const SortRow& b) {
             return a.metrics->info->lengthMs - b.metrics->info->lengthMs;
         case SortKey::Notes:
             return a.metrics->info->noteCount - b.metrics->info->noteCount;
+        case SortKey::Recent:
+            return a.lastPlayed == b.lastPlayed ? 0 : (a.lastPlayed > b.lastPlayed ? -1 : 1);
     }
     return 0;
 }
@@ -120,7 +124,7 @@ bool sortRowLess(SortKey k, bool asc, const SortRow& a, const SortRow& b) {
     return a.label < b.label;  // label 相同才以位址穩定順序
 }
 
-std::string groupName(SortKey k, const SortRow& row) {
+std::string groupName(SortKey k, const SortRow& row, std::int64_t now) {
     switch (k) {
         case SortKey::Title: {
             // ASCII 字母歸 A-Z；數字、CJK 與其他全進 "#"
@@ -157,6 +161,14 @@ std::string groupName(SortKey k, const SortRow& row) {
             if (n < 2000) return "1000 - 1999";
             if (n < 4000) return "2000 - 3999";
             return "4000+";
+        }
+        case SortKey::Recent: {
+            if (row.lastPlayed == 0) return "NEVER PLAYED";
+            const std::int64_t days = (now - row.lastPlayed) / 86400;
+            if (days < 1) return "LAST 24 HOURS";
+            if (days < 7) return "LAST 7 DAYS";
+            if (days < 30) return "LAST 30 DAYS";
+            return "OLDER";
         }
     }
     return "";

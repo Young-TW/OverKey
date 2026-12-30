@@ -1,5 +1,6 @@
 #include "scores.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -195,6 +196,14 @@ std::vector<ScoreRecord> ScoreBook::history(const std::string& mapHash) const {
     if (const auto it = byHash_.find(mapHash); it != byHash_.end())
         for (const std::size_t idx : it->second) out.push_back(records_[idx]);
     return out;
+}
+
+std::int64_t ScoreBook::lastPlayed(const std::string& mapHash) const {
+    std::int64_t latest = 0;
+    if (const auto it = byHash_.find(mapHash); it != byHash_.end())
+        for (const std::size_t idx : it->second)  // 舊紀錄沒有時間，以 1 表示「很久以前」
+            latest = std::max<std::int64_t>({latest, records_[idx].playedAt, 1});
+    return latest;
 }
 
 bool ScoreBook::add(ScoreRecord r) {

@@ -72,7 +72,7 @@ Terminal::Terminal() {
 
     refreshSize();
     // 替代螢幕、隱藏游標、推入 Kitty keyboard 旗標（1 區分 + 2 事件類型 + 8 全鍵escape）
-    write("\x1b[?1049h\x1b[?25l\x1b[>11u");
+    write("\x1b[?1049h\x1b[?25l\x1b[>15u");
 }
 
 Terminal::~Terminal() {
@@ -222,7 +222,8 @@ void Terminal::parseInput(std::vector<KeyEvent>& events) {
         const std::string body = buf_.substr(i + 2, j - (i + 2));
         // 事件類型在參數最後一段 ":event"，預設 1（按下）
         auto eventType = [](const std::string& b) {
-            const size_t c = b.rfind(':');
+            const size_t semi = b.find(';');  // 前面的 ':' 屬於按鍵欄位，不是事件類型
+            const size_t c = semi == std::string::npos ? semi : b.find(':', semi);
             if (c == std::string::npos) return 1;
             try {
                 return std::stoi(b.substr(c + 1));
@@ -242,7 +243,14 @@ void Terminal::parseInput(std::vector<KeyEvent>& events) {
                 else if (code == 57366) code = kKeyF3;
                 else if (code == 57367) code = kKeyF4;
                 const int ev = (semi == std::string::npos) ? 1 : eventType(body);
-                events.push_back({code, static_cast<KeyEvent::Type>(ev)});
+                KeyEvent event{code, static_cast<KeyEvent::Type>(ev)};
+                const int mods =
+                    (semi == std::string::npos) ? 1 : std::atoi(body.c_str() + semi + 1);
+                if (((mods - 1) & 1) != 0) {  // Shift；字元在第二個 ':' 欄位
+                    if (kc != std::string::npos) event.shifted = std::atoi(&keyfield[kc + 1]);
+                    else if (code >= 'a' && code <= 'z') event.shifted = code - 32;
+                }
+                events.push_back(event);
             } catch (...) {
             }
         } else if (final >= 'A' && final <= 'D') {

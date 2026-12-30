@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "entry.h"
+#include "favorites.h"
 #include "mods.h"
 #include "scores.h"
 #include "settings.h"
@@ -20,6 +21,6 @@ inline constexpr int kMenuHistory = -5;  // 選取譜面的所有遊玩紀錄
 int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             const Settings& settings, const Mods& mods, ScoreBook& scores,
             MapImporter& importer, const fs::path& mapsDir, SortKey& sortKey, bool& sortAsc,
-            int& keyFilter, MenuCache& cache);
+            int& keyFilter, MenuCache& cache, Favorites& favorites, bool& favoritesOnly);
 
 #endif

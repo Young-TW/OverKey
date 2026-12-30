@@ -64,6 +64,8 @@ public:
     ScoreRecord best(const std::string& mapHash, const ScoreGroup& group = {}) const;
     std::vector<ScoreRecord> history(const std::string& mapHash) const;  // 由舊到新
 
+    std::int64_t lastPlayed(const std::string& mapHash) const;  // unix 秒；0 = 無紀錄
+
     // 新增一場並立即寫入檔案；回傳是否刷新同範圍的最佳
     bool add(ScoreRecord r);
 

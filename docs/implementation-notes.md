@@ -62,7 +62,8 @@ took real debugging, kept here so they aren't rediscovered.
 
 ## TUI input (Kitty keyboard protocol)
 
-- Push the protocol with flags `1|2|8` (`\e[>11u`). Flag 8 (report all keys as
+- Push the protocol with flags `1|2|4|8` (`\e[>15u`). Flag 4 adds the shifted
+  character; `KeyEvent::code` stays the unshifted key (lanes), `text()` is what was typed. Flag 8 (report all keys as
   escapes) + flag 2 (event types) are required to get key **release** events for
   plain letters, which long notes need.
 - Kitty reports letters as lowercase codepoints; normalize to lowercase when

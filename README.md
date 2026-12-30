@@ -34,6 +34,8 @@ and `.qua` formats.
   drift anchor — no judder from the quantized audio position).
 - **Song select** with metadata panel and **chorus preview** on hover (osu `PreviewTime`),
   plus **live search** (press `/`, type to filter artist/title/difficulty, `Esc` clears).
+- **Favorites**: `f` marks the selected map, `Shift+F` shows only favorites. Sort by
+  *recently played* to get back to what you were working on.
 - **Key-count filter** (Quaver-style): toggle 4K/5K/6K/7K chips with the number keys
   `4`–`7` to show only beatmaps of those key counts; at least one key count always
   stays on.
@@ -42,7 +44,7 @@ and `.qua` formats.
   the map has no audio), with a full-map note-density bar along the bottom — `←`/`→`
   scrubs ±5s, `↑`/`↓` switches maps without leaving, `F1`/`p`/`Esc` closes.
 - **Sortable / grouped song list**: press `S` to cycle sort keys — title, difficulty
-  (Quaver/osu★), best grade, length, note count — and `Shift+S` to flip the direction.
+  (Quaver/osu★), best grade, length, note count, recently played — and `Shift+S` to flip the direction.
   The list is grouped with headers (`SS`/`S`/`A`…`UNPLAYED`, `0 - 2 ★`/`2 - 4 ★`…, `A`–`Z`,
   time and note buckets); metrics are computed in a background thread with a progress
   indicator, then **cached to `overkey-cache.txt`** (mtime/size validated) together with
@@ -174,6 +176,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
 | Play history (in menu) | `h` |
+| Favorite / favorites only (in menu) | `f` / `F` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
 | Menu navigate | `↑↓` or `j k`, Enter, `q` |
 

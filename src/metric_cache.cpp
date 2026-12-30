@@ -102,7 +102,7 @@ MenuCache::MenuCache(std::filesystem::path file) : file_(std::move(file)) {
 }
 
 void MenuCache::setSort(int key, bool asc) {
-    key = std::clamp(key, 0, static_cast<int>(SortKey::Notes));
+    key = std::clamp(key, 0, static_cast<int>(kLastSortKey));
     if (key == sortKey_ && asc == sortAsc_) return;
     sortKey_ = key;
     sortAsc_ = asc;

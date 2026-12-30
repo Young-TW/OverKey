@@ -32,6 +32,8 @@ struct KeyEvent {
     int code;  // Kitty keycode（字母為小寫 unicode；Esc=27、Enter=13、Space=32；方向鍵見上）
     enum Type { Press = 1, Repeat = 2, Release = 3 } type;
     std::chrono::steady_clock::time_point at{};  // 位元組抵達的時刻（判定用，與幀無關）
+    int shifted = 0;  // 按住 Shift 時實際打出的字元（如 S、>）；0 = 與 code 相同
+    int text() const { return shifted != 0 ? shifted : code; }
 };
 
 // 終端機 RAII：raw mode、替代螢幕、隱藏游標、啟用 Kitty keyboard protocol。

@@ -7,12 +7,14 @@
 #include <ctime>
 #include <deque>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "fps_meter.h"
 #include "frame_pacer.h"
 #include "graphics.h"
+#include "note_renderer.h"
 #include "raii.h"
 #include "rating_tracker.h"
 #include "result_screen.h"
@@ -116,15 +118,16 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
               ScoreBook& scores, const Mods& mods) {
     const double rate = mods.rate();
     const ScoreGroup group = mods.scoreGroup();
-    Beatmap map = loadBeatmap(entry.path);
-    if (map.notes.empty()) return;
+    const Beatmap original = loadBeatmap(entry.path);
+    if (original.notes.empty()) return;
+    const Beatmap map = mods.apply(original, std::random_device{}());
 
     ScoreRecord prevBest = scores.best(entry.hash, group);
     bool recorded = false;  // 是否已提交本局成績
 
     const PlayRules rules{rate};
     PlaySession session(map.notes, rules);
-    RatingTracker rating{map, rate};  // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
+    RatingTracker rating{map, rate, applyRules(original, group)};  // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
     const int keyCount = std::clamp(map.keyCount, 4, 7);
     const int* laneKeys = settings.laneKeys(keyCount).data();
     // 設定以實際毫秒計，換算到歌曲時間要乘上播放速度
@@ -407,6 +410,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     rec.path = entry.path.string();
                     rec.playedAt = std::time(nullptr);
                     rec.group = group;
+                    rec.mods = mods.displayTags();
                     rec.score = session.score();
                     rec.accuracy = session.accuracy();
                     rec.grade = session.grade();
@@ -460,63 +464,20 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             // 音符
             const auto& notes = session.notes();
             const double drawTimeMs = songTimeMs + visualOffset;
+            const NoteRenderer renderer{
+                canvas,   sprites,  placements,         originCol,          laneCells,
+                keyCount, judgePxY, settings.noteShape, settings.noteScale,
+                mods.hidden ? judgePxY * 55 / 100 : canvas.pxH()};
             const double lastVisibleMs = drawTimeMs + (judgePxY + 64) / pxPerMs;
             for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
                 const ManiaNote& n = notes[i];
                 if (n.startTime > lastVisibleMs) break;  // 依時間排序，之後都還在畫面上方
                 if (session.stateOf(i) == NoteState::Done) continue;
                 const bool holding = session.stateOf(i) == NoteState::Holding;
-                const int cx0 = originCol + n.column * laneCells;
-                const int cx1 = cx0 + laneCells - 1;
-                const int headY =
-                    holding ? judgePxY
-                            : judgePxY - (int)std::lround((n.startTime - drawTimeMs) * pxPerMs);
-                const Rgb nc = laneColor(n.column, keyCount);
-                const int shape = settings.noteShape;
-
-                // Round 1（八分塊）：逐欄依圓方程式算高度，部分格由八分塊平滑；不畫伸進長條那半
-                auto circleCap = [&](int centerPx, int half) {
-                    const double R = laneCells / 2.0;
-                    for (int dx = 0; dx < laneCells; ++dx) {
-                        const double ex = (dx + 0.5) - R;
-                        if (std::abs(ex) > R) continue;
-                        const int halfPx = (int)std::lround(std::sqrt(R * R - ex * ex) * 4.0);
-                        int top = centerPx - halfPx, bot = centerPx + halfPx;
-                        if (half == 1) top = centerPx;  // 下半
-                        if (half == 2) bot = centerPx;  // 上半
-                        canvas.fillRect(cx0 + dx, top, cx0 + dx, bot, nc);
-                    }
-                };
-                const int pid = static_cast<int>(i) + 1;
-
-                if (n.endTime > 0) {  // 長押身體（長條）+ 尾端圓
-                    const int tailY =
-                        judgePxY - (int)std::lround((n.endTime - drawTimeMs) * pxPerMs);
-                    canvas.fillRect(cx0, std::min(headY, tailY), cx1, std::max(headY, tailY),
-                                    nc);
-                    if (shape == 1 && tailY > -64 && tailY < term.rows() * 8 + 64)
-                        circleCap(tailY, 2);
-                    else if (shape == 2)
-                        sprites.place(placements, n.column, cx0,
-                                      judgePxY - (n.endTime - drawTimeMs) * pxPerMs,
-                                      pid + 1000000);
-                }
-                if (shape == 2) {
-                    if (headY <= judgePxY + 4)
-                        sprites.place(placements, n.column, cx0,
-                                      holding ? judgePxY
-                                              : judgePxY - (n.startTime - drawTimeMs) * pxPerMs,
-                                      pid);
-                } else if (headY >= 0 && headY <= judgePxY + 4) {
-                    if (shape == 1) {
-                        circleCap(headY, n.endTime > 0 ? 1 : 0);
-                    } else {
-                        // TUI 基準較 GUI 薄，故基準厚度取較大值（每格 8 像素）
-                        const int th =
-                            std::clamp((int)std::lround(10 * settings.noteScale), 3, 64);
-                        canvas.fillRect(cx0, headY - (th - 2), cx1, headY + 1, nc);
-                    }
-                }
+                renderer.draw(n.column, n.endTime > 0,
+                              holding ? judgePxY : judgePxY - (n.startTime - drawTimeMs) * pxPerMs,
+                              judgePxY - (n.endTime - drawTimeMs) * pxPerMs,
+                              static_cast<int>(i) + 1);
             }
 
             // 倒數

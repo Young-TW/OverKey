@@ -110,6 +110,7 @@ add_executable(overkey-tui
     src/app/graphics.cpp
     src/app/history_screen.cpp
     src/app/menu.cpp
+    src/app/note_renderer.cpp
     src/app/play_screen.cpp
     src/app/result_screen.cpp
     src/app/settings_screen.cpp

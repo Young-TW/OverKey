@@ -6,6 +6,7 @@
 #include <cstring>
 #include <thread>
 
+#include "mods.h"
 #include "strutil.h"
 
 void drawResultScreen(PixelCanvas& canvas, int cols, int rows, const ResultScreenData& d) {
@@ -106,12 +107,12 @@ void drawResultScreen(PixelCanvas& canvas, int cols, int rows, const ResultScree
 }
 
 void viewResult(Terminal& term, const Entry& entry, const ScoreRecord& rec) {
-    const Beatmap map = loadBeatmap(entry.path);
+    const Beatmap map = applyRules(loadBeatmap(entry.path), rec.group);
 
     ResultScreenData rd;
     rd.title = map.title.empty() ? entry.label : map.title;
     rd.grade = rec.grade;
-    rd.mods = groupLabel(rec.group);
+    rd.mods = groupLabel(rec.group) + (rec.mods.empty() ? "" : " " + rec.mods);
     rd.accuracy = rec.accuracy;
     rd.score = rec.score;
     rd.maxCombo = rec.maxCombo;

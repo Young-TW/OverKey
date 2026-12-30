@@ -25,6 +25,7 @@ struct ScoreRecord {
     std::string path;          // 遊玩當時的譜面路徑（僅供參考與舊紀錄遷移）
     std::int64_t playedAt = 0; // unix 秒；0 = 舊紀錄無此資料
     ScoreGroup group;
+    std::string mods;          // 不影響計分的 mod 標籤（僅供顯示）
 
     int score = 0;
     double accuracy = 0.0;   // 0..100

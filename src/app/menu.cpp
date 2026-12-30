@@ -15,6 +15,7 @@
 #include "frame_pacer.h"
 #include "graphics.h"
 #include "loader.h"
+#include "note_renderer.h"
 #include "pp.h"
 #include "raii.h"
 #include "strutil.h"
@@ -123,6 +124,8 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
     if (combo > 0)
         drawBigDigits(canvas, combo, originCol + playCells / 2, judgePxY / 2, kComboDim);
 
+    const NoteRenderer renderer{canvas,   sprites,   placements, originCol, laneCells,
+                                keyCount, judgePxY, noteShape,  noteScale, canvas.pxH()};
     // 音符（樣式跟隨設定的 noteShape/noteScale，與遊玩渲染相同）：已越線的視為命中不畫；
     // 長押按住時頭貼判定線。頭/尾在本幀越線 → 記閃光
     for (std::size_t i = 0; i < notes.size(); ++i) {
@@ -130,50 +133,10 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
         const int last = (n.endTime > 0) ? n.endTime : n.startTime;
         if (last < timeMs) continue;
         if (n.startTime > timeMs + approachMs + enterMs) continue;
-        const int cx0 = originCol + n.column * laneCells;
-        const int cx1 = cx0 + laneCells - 1;
         const bool holding = n.endTime > 0 && timeMs >= n.startTime;
-        const int headY =
-            holding ? judgePxY
-                    : judgePxY - static_cast<int>(std::lround((n.startTime - timeMs) * pxPerMs));
-        const Rgb nc = laneColor(n.column, keyCount);
-
-        // Round 1（八分塊）：逐欄依圓方程式算高度；不畫伸進長條那半
-        auto circleCap = [&](int centerPx, int half) {
-            const double R = laneCells / 2.0;
-            for (int dx = 0; dx < laneCells; ++dx) {
-                const double ex = (dx + 0.5) - R;
-                if (std::abs(ex) > R) continue;
-                const int halfPx = (int)std::lround(std::sqrt(R * R - ex * ex) * 4.0);
-                int top = centerPx - halfPx, bot = centerPx + halfPx;
-                if (half == 1) top = centerPx;  // 下半
-                if (half == 2) bot = centerPx;  // 上半
-                canvas.fillRect(cx0 + dx, top, cx0 + dx, bot, nc);
-            }
-        };
-        const int pid = static_cast<int>(i) + 1;
-
-        if (n.endTime > 0) {  // 長押身體 + 尾端圓
-            const int tailY =
-                judgePxY - static_cast<int>(std::lround((n.endTime - timeMs) * pxPerMs));
-            canvas.fillRect(cx0, std::min(headY, tailY), cx1, std::max(headY, tailY), nc);
-            if (noteShape == 1 && tailY > -64 && tailY < rows * 8 + 64)
-                circleCap(tailY, 2);
-            else if (noteShape == 2)
-                sprites.place(placements, n.column, cx0,
-                              judgePxY - (n.endTime - timeMs) * pxPerMs, pid + 1000000);
-        }
-        if (noteShape == 2) {
-            sprites.place(placements, n.column, cx0,
-                          holding ? judgePxY : judgePxY - (n.startTime - timeMs) * pxPerMs, pid);
-        } else if (headY >= 0 && headY <= judgePxY + 4) {
-            if (noteShape == 1) {
-                circleCap(headY, n.endTime > 0 ? 1 : 0);
-            } else {
-                const int th = std::clamp((int)std::lround(10 * noteScale), 3, 64);
-                canvas.fillRect(cx0, headY - (th - 2), cx1, headY + 1, nc);
-            }
-        }
+        renderer.draw(n.column, n.endTime > 0,
+                      holding ? judgePxY : judgePxY - (n.startTime - timeMs) * pxPerMs,
+                      judgePxY - (n.endTime - timeMs) * pxPerMs, static_cast<int>(i) + 1);
         if ((n.startTime > prevTimeMs && n.startTime <= timeMs) ||
             (n.endTime > 0 && n.endTime > prevTimeMs && n.endTime <= timeMs))
             flash[n.column] = now;
@@ -511,13 +474,14 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (!filtered.empty() && selected != infoFor && selected != infoLoadFor &&
             !infoLoad.valid() && sinceChange > 0.08) {
             infoLoadFor = selected;
-            infoLoad = loader.submit([p = entries[selected].path, rate = mods.rate()] {
+            infoLoad = loader.submit([p = entries[selected].path, group = mods.scoreGroup()] {
                 MenuInfo mi;
                 mi.info = loadBeatmapInfo(p);
                 const Beatmap bm = loadBeatmap(p);
                 mi.notes = bm.notes;  // 留給 F1 預覽用
-                mi.quaverDiff = quaverDifficulty(bm.notes, bm.keyCount, rate);
-                mi.osuStar = osuStarRating(bm.notes, bm.keyCount, rate);
+                const Beatmap rated = applyRules(bm, group);
+                mi.quaverDiff = quaverDifficulty(rated.notes, rated.keyCount, group.rate);
+                mi.osuStar = osuStarRating(rated.notes, rated.keyCount, group.rate);
                 return mi;
             });
         }
@@ -731,8 +695,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         canvas.putText(2, 1, "OVERKEY  (TUI)", kGold);
         canvas.putText(2, 2,
                        searching ? "type to filter   enter play   esc clear"
-                                 : "up/down move   enter play   r best   h history   f1/p preview   / search   "
-                                   "s sort (S order)   4-7 keys   m mods   tab settings   q quit",
+                                 : "enter play  r best  h history  p preview  / search  s/S sort  "
+                                   "4-7 keys  m mods  tab settings  q quit",
                        kGray);
         {  // 鍵數篩選指示（右側）：亮金＝顯示、灰＝隱藏
             int x = term.cols() - 2 - (kKeyFilterMax - kKeyFilterMin + 1) * 3;
@@ -877,7 +841,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 canvas.putText(px, y++, buf, kWhite);
                 ++y;
                 const ScoreRecord rec = scores.best(entries[selected].hash, mods.scoreGroup());
-                canvas.putText(px, y++, mods.rateChanged() ? "BEST  " + mods.label() : "BEST", kGray);
+                canvas.putText(px, y++, "BEST  " + groupLabel(mods.scoreGroup()), kGray);
                 if (rec.valid) {
                     std::snprintf(buf, sizeof(buf), "%s  %.2f%%", rec.grade.c_str(),
                                   rec.accuracy);

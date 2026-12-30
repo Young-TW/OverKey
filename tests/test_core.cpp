@@ -429,6 +429,33 @@ void testScores() {
     CHECK(hashFile(f.parent_path() / "missing").empty());
 }
 
+void testMods() {
+    std::printf("mods\n");
+    Beatmap map;
+    map.keyCount = 4;
+    map.notes = {{0, 100, -1}, {1, 200, 400}, {3, 300, -1}};
+    Mods m;
+    CHECK(m.apply(map, 1).notes[1].endTime == 400 && m.label().empty());
+    m.mirror = true;
+    CHECK(m.apply(map, 1).notes[0].column == 3 && m.apply(map, 1).notes[2].column == 0);
+    CHECK(m.scoreGroup() == ScoreGroup{} && m.label() == "MR");  // 鏡像不影響排名範圍
+    m = Mods{};
+    m.random = true;
+    std::array<bool, 4> seen{};
+    Beatmap all = map;
+    all.notes = {{0, 0, -1}, {1, 0, -1}, {2, 0, -1}, {3, 0, -1}};
+    for (const ManiaNote& n : m.apply(all, 7).notes) seen[static_cast<std::size_t>(n.column)] = true;
+    CHECK(seen[0] && seen[1] && seen[2] && seen[3]);  // 是排列，不會疊軌
+    CHECK(m.apply(map, 7).notes[0].column == m.apply(map, 7).notes[0].column);
+    m = Mods{};
+    m.noLongNotes = true;
+    m.stepRate(1);
+    CHECK(m.apply(map, 1).notes[1].endTime == -1);
+    CHECK(m.label() == "1.05x NLN" && !(m.scoreGroup() == ScoreGroup{1.05, ""}));
+    CHECK(applyRules(map, m.scoreGroup()).notes[1].endTime == -1);
+    CHECK(applyRules(map, {}).notes[1].endTime == 400);
+}
+
 // 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
 // Quaver.API 0.0.5）對同一份音符算出。
 std::vector<ManiaNote> generatedChart(int keys, unsigned seed) {
@@ -938,6 +965,7 @@ int main() {
     testSongClock();
     testSongClockSync();
     testSongClockPastAudioEnd();
+    testMods();
     testOfficialDifficulty();
     testRatingTracker();
     testScores();

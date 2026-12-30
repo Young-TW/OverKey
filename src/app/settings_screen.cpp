@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <string>
 #include <thread>
 
@@ -154,37 +155,62 @@ void runSettings(Terminal& term, Settings& settings) {
 }
 
 void runModMenu(Terminal& term, Mods& mods) {
+    struct Item {
+        const char* name;
+        const char* help;
+        bool* flag;  // nullptr = 倍率
+    };
+    const Item items[] = {
+        {"Rate", "song speed and pitch, 0.50x - 2.00x", nullptr},
+        {"Mirror", "flip the lanes left to right", &mods.mirror},
+        {"Random", "shuffle the lanes, different every play", &mods.random},
+        {"No LN", "turn long notes into taps (ranked separately)", &mods.noLongNotes},
+        {"Hidden", "notes vanish before the judgment line", &mods.hidden},
+        {"Auto-play", "watch a perfect play, not recorded", &mods.autoPlay},
+    };
+    constexpr int kItems = static_cast<int>(std::size(items));
+
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
+    int selected = 0;
     auto next = Clock::now();
-
     while (true) {
         term.refreshSize();
         if (canvas.cols() != term.cols() || canvas.rows() != term.rows())
             canvas.resize(term.cols(), term.rows());
 
         for (const KeyEvent& e : term.poll()) {
-            if (e.type != KeyEvent::Press) continue;
+            if (e.type == KeyEvent::Release) continue;
             if (e.code == 27 || e.code == 'q' || e.code == 9 || e.code == 'm') return;
+            if (e.code == kKeyDown || e.code == 'j') selected = (selected + 1) % kItems;
+            if (e.code == kKeyUp || e.code == 'k') selected = (selected + kItems - 1) % kItems;
             if (e.code == 'a') mods.autoPlay = !mods.autoPlay;
+            if (e.code == 'r') mods = Mods{};
             const int dir = (e.code == kKeyRight || e.code == 'l') ? 1
                             : (e.code == kKeyLeft || e.code == 'h') ? -1
                                                                     : 0;
-            if (dir) mods.stepRate(dir);
-            if (e.code == 'r') mods.ratePercent = 100;
+            bool* flag = items[selected].flag;
+            if (!flag) mods.stepRate(dir);
+            else if (dir != 0 || e.code == 13 || e.code == 32) *flag = !*flag;
         }
 
         canvas.clear();
         canvas.putText(2, 1, "MODS", kGold);
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "%.2fx", mods.rate());
-        const bool rateOn = mods.rateChanged();
-        canvas.putText(4, 3, "> Rate", rateOn ? kGold : kWhite);
-        canvas.putText(20, 3, buf, rateOn ? kGold : kWhite);
-        canvas.putText(4, 5, "> Auto-play", mods.autoPlay ? kGold : kWhite);
-        canvas.putText(20, 5, mods.autoPlay ? "ON" : "OFF", mods.autoPlay ? kGold : kWhite);
-        canvas.putText(4, 7, "left/right rate   a auto   r reset   esc back", kGray);
-        canvas.putText(4, 8, "0.5x-2.0x: changes song speed & pitch (difficulty scales)", kGray);
+        for (int i = 0; i < kItems; ++i) {
+            const Item& it = items[i];
+            const int y = 3 + i;
+            char value[16];
+            if (it.flag) std::snprintf(value, sizeof(value), "%s", *it.flag ? "ON" : "OFF");
+            else std::snprintf(value, sizeof(value), "%.2fx", mods.rate());
+            const bool on = it.flag ? *it.flag : mods.rateChanged();
+            const bool sel = i == selected;
+            canvas.putText(4, y, (sel ? "> " : "  ") + std::string(it.name), sel ? kWhite : kGray);
+            canvas.putText(20, y, value, on ? kGold : (sel ? kWhite : kGray));
+            canvas.putText(28, y, it.help, kGray);
+        }
+        canvas.putText(4, 4 + kItems,
+                       "up/down select   left/right/enter change   a auto   r reset all   esc back",
+                       kGray);
 
         canvas.flush(out);
         term.write(out);

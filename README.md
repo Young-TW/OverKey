@@ -51,7 +51,8 @@ and `.qua` formats.
   scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
 - **Play history**: the song panel shows your recent accuracy trend, and `h` opens every
   play of a map with an accuracy chart, rating and pp; `Enter` reopens any result screen.
-- **Rate mod** (0.5x–2.0x, `m`): rated and recorded, with a separate best per rate.
+- **Mods** (`m`): song rate 0.5x–2.0x, Mirror, Random, No LN, Hidden and Auto-play. Rates
+  and No LN are rated for what they are and keep separate bests; Auto-play is not recorded.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
   under a hash of the map file, so moving or renaming folders loses nothing. Older score
   files are converted on first launch (the original is kept as `.bak`).
@@ -163,6 +164,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Quick retry | `` ` `` / `~` |
 | Scroll speed | `3` slower / `4` faster |
 | Settings (from menu) | `Tab` |
+| Mods (from menu) | `m` |
 | Search maps (in menu) | `/`, Esc clears |
 | Key-count filter (in menu) | `4` `5` `6` `7` |
 | Sort/group songs | `s` key, `S` order |

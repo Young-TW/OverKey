@@ -1,21 +1,89 @@
 #include "mods.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <numeric>
+#include <sstream>
+#include <vector>
+
+namespace {
+
+constexpr const char* kNoLnTag = "NLN";
+
+void append(std::string& s, const std::string& tag) {
+    if (tag.empty()) return;
+    if (!s.empty()) s += ' ';
+    s += tag;
+}
+
+bool hasTag(const std::string& tags, const std::string& tag) {
+    std::istringstream ss(tags);
+    for (std::string t; ss >> t;)
+        if (t == tag) return true;
+    return false;
+}
+
+void removeLongNotes(Beatmap& map) {
+    for (ManiaNote& n : map.notes) n.endTime = -1;
+}
+
+}  // namespace
 
 void Mods::stepRate(int dir) {
     ratePercent = std::clamp(ratePercent + dir * 5, static_cast<int>(kRateMin * 100),
                              static_cast<int>(kRateMax * 100));
 }
 
-ScoreGroup Mods::scoreGroup() const { return {rate(), ""}; }
+Beatmap Mods::apply(const Beatmap& map, unsigned seed) const {
+    Beatmap out = map;
+    if (noLongNotes) removeLongNotes(out);
+    std::vector<int> lanes(static_cast<std::size_t>(map.keyCount));
+    std::iota(lanes.begin(), lanes.end(), 0);
+    if (random) {  // 自行洗牌：std::shuffle 的結果隨標準庫而異，重播需要可重現
+        for (std::size_t i = lanes.size() - 1; i > 0; --i) {
+            seed = seed * 1103515245u + 12345u;
+            std::swap(lanes[i], lanes[(seed >> 16) % (i + 1)]);
+        }
+    }
+    if (mirror) std::reverse(lanes.begin(), lanes.end());
+    for (ManiaNote& n : out.notes) n.column = lanes[static_cast<std::size_t>(n.column)];
+    return out;
+}
+
+ScoreGroup Mods::scoreGroup() const {
+    ScoreGroup g{rate(), ""};
+    if (noLongNotes) append(g.rules, kNoLnTag);
+    return g;
+}
+
+std::string Mods::displayTags() const {
+    std::string s;
+    if (mirror) append(s, "MR");
+    if (random) append(s, "RD");
+    if (hidden) append(s, "HD");
+    return s;
+}
 
 std::string Mods::label() const {
+    std::string s = groupLabel(scoreGroup());
+    append(s, displayTags());
+    return s;
+}
+
+Beatmap applyRules(const Beatmap& map, const ScoreGroup& group) {
+    Beatmap out = map;
+    if (hasTag(group.rules, kNoLnTag)) removeLongNotes(out);
+    return out;
+}
+
+std::string groupLabel(const ScoreGroup& group) {
     std::string s;
-    if (rateChanged()) {
+    if (std::abs(group.rate - 1.0) > 1e-3) {
         char buf[16];
-        std::snprintf(buf, sizeof(buf), "%.2fx", rate());
+        std::snprintf(buf, sizeof(buf), "%.2fx", group.rate);
         s = buf;
     }
+    append(s, group.rules);
     return s;
 }

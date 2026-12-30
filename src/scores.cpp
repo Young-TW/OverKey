@@ -54,6 +54,7 @@ bool parseV3(const std::string& line, ScoreRecord& r) {
             else if (name == "time") r.playedAt = std::stoll(val);
             else if (name == "rate") r.group.rate = std::stod(val);
             else if (name == "rules") r.group.rules = val;
+            else if (name == "mods") r.mods = val;
             else if (name == "score") r.score = std::stoi(val);
             else if (name == "acc") r.accuracy = std::stod(val);
             else if (name == "grade") r.grade = val;
@@ -125,7 +126,7 @@ bool parseLegacy(const std::string& line, ScoreRecord& r) {
 
 void writeRecord(std::ostream& out, const ScoreRecord& r) {
     out << "v3\tmap=" << r.mapHash << "\ttime=" << r.playedAt << "\trate=" << r.group.rate
-        << "\trules=" << r.group.rules << "\tscore=" << r.score
+        << "\trules=" << r.group.rules << "\tmods=" << r.mods << "\tscore=" << r.score
         << "\tacc=" << r.accuracy << "\tgrade=" << r.grade << "\tcombo=" << r.maxCombo
         << "\tcounts=";
     writeCsv(out, r.counts);

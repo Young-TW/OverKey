@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 
 namespace {
 
@@ -121,17 +120,6 @@ std::string sparkline(const std::vector<double>& values) {
         out += {'\xE2', '\x96', static_cast<char>(0x81 + level)};
     }
     return out;
-}
-
-std::string groupLabel(const ScoreGroup& g) {
-    std::string s;
-    if (std::abs(g.rate - 1.0) > 1e-3) {
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), "%.2fx", g.rate);
-        s = buf;
-    }
-    if (!g.rules.empty()) s += (s.empty() ? "" : " ") + g.rules;
-    return s;
 }
 
 int normKey(int k) { return (k >= 'A' && k <= 'Z') ? k + 32 : k; }

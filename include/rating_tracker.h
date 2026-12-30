@@ -69,7 +69,9 @@ private:
 // 但各自依原遊戲規則判定，因此數字與在該遊戲打出同樣操作時一致。
 class RatingTracker {
 public:
-    RatingTracker(const Beatmap& map, double rate);
+    // rated：計算難度用的譜面。鏡像／隨機只換軌道，官方難度仍以原譜計
+    RatingTracker(const Beatmap& map, double rate, const Beatmap& rated);
+    RatingTracker(const Beatmap& map, double rate) : RatingTracker(map, rate, map) {}
 
     void reset();  // 重新開始同一張譜面（難度不重算）
     void press(int lane, double timeMs);

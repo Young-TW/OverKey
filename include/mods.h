@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "map.h"
 #include "scores.h"
 
 // 本次遊玩的修改項目（不存檔，每次啟動恢復預設）
@@ -12,13 +13,26 @@ struct Mods {
 
     int ratePercent = 100;  // 以整數百分比儲存，避免浮點累積誤差
     bool autoPlay = false;
+    bool mirror = false;
+    bool random = false;    // 隨機重排軌道
+    bool noLongNotes = false;
+    bool hidden = false;    // 音符接近判定線前消失
 
     double rate() const { return ratePercent / 100.0; }
     bool rateChanged() const { return ratePercent != 100; }
     void stepRate(int dir);  // ±0.05x
 
+    Beatmap apply(const Beatmap& map, unsigned seed) const;  // seed 決定隨機軌道排列
+
     ScoreGroup scoreGroup() const;
-    std::string label() const;  // 例如 "1.50x"；沒有任何修改時為空
+    std::string displayTags() const;  // 不影響計分的項目，例如 "MR HD"
+    std::string label() const;        // 全部標籤，例如 "1.50x NLN MR"；無修改時為空
 };
+
+// 套用會改變難度的規則（No LN），得到計算難度用的譜面
+Beatmap applyRules(const Beatmap& map, const ScoreGroup& group);
+
+// 成績範圍的標籤，例如 "1.50x NLN"；預設範圍為空字串
+std::string groupLabel(const ScoreGroup& group);
 
 #endif

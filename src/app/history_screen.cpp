@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "mods.h"
 #include "pp.h"
 #include "result_screen.h"
 #include "strutil.h"
@@ -63,15 +64,18 @@ void drawChart(PixelCanvas& canvas, const std::vector<ScoreRecord>& plays, int s
 void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
     const std::vector<ScoreRecord> plays = scores.history(entry.hash);
     if (plays.empty()) return;
-    const Beatmap map = loadBeatmap(entry.path);
+    const Beatmap original = loadBeatmap(entry.path);
     struct Difficulty {
         double quaver, osu;
     };
-    std::map<double, Difficulty> byRate;
-    for (const ScoreRecord& r : plays)
-        if (!byRate.count(r.group.rate))
-            byRate[r.group.rate] = {quaverDifficulty(map.notes, map.keyCount, r.group.rate),
-                                    osuStarRating(map.notes, map.keyCount, r.group.rate)};
+    std::map<std::string, Difficulty> byGroup;
+    for (const ScoreRecord& r : plays) {
+        const auto [it, added] = byGroup.try_emplace(groupLabel(r.group));
+        if (!added) continue;
+        const Beatmap map = applyRules(original, r.group);
+        it->second = {quaverDifficulty(map.notes, map.keyCount, r.group.rate),
+                      osuStarRating(map.notes, map.keyCount, r.group.rate)};
+    }
 
     const int n = static_cast<int>(plays.size());
     int selected = n - 1;
@@ -124,7 +128,7 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
             std::snprintf(buf, sizeof(buf), "%7.2f%% %9d  %5dx", r.accuracy, r.score, r.maxCombo);
             canvas.putText(29, y, buf, text);
             if (r.hasRating()) {
-                const Difficulty& d = byRate[r.group.rate];
+                const Difficulty& d = byGroup[groupLabel(r.group)];
                 const RatingEstimate e =
                     makeRating(d.quaver, d.osu, r.quaverCounts, r.osuCounts);
                 std::snprintf(buf, sizeof(buf), "%6.2f", e.quaverRating);
@@ -134,7 +138,7 @@ void runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores) {
             } else {
                 canvas.putText(61, y, "-        -", kGray);
             }
-            canvas.putText(74, y, groupLabel(r.group), kGold);
+            canvas.putText(74, y, groupLabel(r.group) + (r.mods.empty() ? "" : " " + r.mods), kGold);
         }
         canvas.flush(out);
         term.write(out);

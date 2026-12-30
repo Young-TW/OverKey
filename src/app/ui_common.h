@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "play.h"
-#include "scores.h"
 #include "tui.h"
 
 // 各畫面共用的配色、大字與按鍵工具
@@ -49,8 +48,6 @@ void drawBigDigits(PixelCanvas& canvas, int value, int cx, int cyPx, Rgb color, 
 
 // 一列高的迷你折線（▁▂▃▄▅▆▇█），高度以輸入的最小～最大值為範圍
 std::string sparkline(const std::vector<double>& values);
-
-std::string groupLabel(const ScoreGroup& g);  // 成績範圍標籤，預設範圍為空字串
 
 int normKey(int k);  // 大寫字母轉小寫
 int laneOf(int code, const int* keys, int keyCount);  // 按鍵對應的軌道，無則 -1

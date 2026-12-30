@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <ctime>
 #include <deque>
 #include <optional>
 #include <random>
@@ -15,9 +14,10 @@
 #include "frame_pacer.h"
 #include "graphics.h"
 #include "note_renderer.h"
+#include "play_hud.h"
+#include "play_result.h"
 #include "raii.h"
 #include "rating_tracker.h"
-#include "result_screen.h"
 #include "scroll.h"
 
 using tui::kKeyDown;
@@ -32,79 +32,559 @@ constexpr double kSkipLeadMs = 2000.0;  // 跳過前奏後落在第一個音符�
 constexpr double kMinIntroMs = 3000.0;  // 前奏長於此才可跳過
 constexpr double kLeadInMs = 2000.0;
 constexpr double kLoopGapMs = 500.0;    // 練習段落結束到重新開始的間隔
+constexpr double kFlashDur = 0.18;      // 命中閃光漸淡秒數
 
-// osu 風垂直命中誤差條（譜面右側，上 = 早 / 下 = 晚）：中線 0ms，
-// 判定視窗分段著色，每次命中留下漸淡刻度，左側白短槓為近期平均誤差。
-constexpr double kErrMarkFade = 2.0;      // 刻度停留漸淡秒數
-constexpr std::size_t kMaxErrMarks = 24;  // 同時保留的命中刻度上限
-
-struct ErrMark {
-    double errMs;  // >0 = 偏晚按
-    Judgment j;
-    Clock::time_point t;
+// 要打的譜面：原譜（計算難度用）與套用 Mods、裁切練習段落後的譜面
+struct PreparedMap {
+    Beatmap original, map;
+    ScrollMap scroll;
+    unsigned seed = 0;
 };
 
-void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
-                    Clock::time_point frameNow, int originCol, int playCells,
-                    double windowScale) {
-    const double windowMs = PlaySession::kWindowMs.back() * windowScale;
-    const int cols = canvas.cols();
-    const int pxH = canvas.pxH();
-    const int margin = cols - (originCol + playCells);  // 右側留白格數
-    if (margin < 1) return;
-    const int barCx = originCol + playCells + margin / 2;
-    const bool wide = margin >= 4;  // 夠寬才有伸出刻度、平均槓與早/晚標籤
-    const int cy = pxH / 2;
-    const int halfH = pxH / 2 - 8;
-    if (halfH <= 8) return;  // 終端機太矮就不畫
-    const double pxPerMs = halfH / windowMs;
+PreparedMap prepareMap(const Entry& entry, const Mods& mods, const Settings& settings,
+                       const Replay* replay, const PracticeRange* practice) {
+    PreparedMap p;
+    p.original = loadBeatmap(entry.path);
+    if (p.original.notes.empty()) return p;
+    p.seed = replay ? replay->seed : std::random_device{}();
+    p.map = mods.apply(p.original, p.seed);
+    // 變速以整張譜面為準，須在裁切練習段落之前算好
+    if (settings.scrollVelocity) p.scroll = ScrollMap{p.map};
+    if (practice) p.map = clipToRange(p.map, *practice);
+    return p;
+}
 
-    // 判定視窗分段：由中心向外 Perfect→Bad，上下鏡像
-    double prevEdge = 0.0;
-    for (std::size_t i = 0; i < PlaySession::kWindowMs.size(); ++i) {
-        const double edgeMs = PlaySession::kWindowMs[i] * windowScale;
-        const Judgment tier = static_cast<Judgment>(static_cast<int>(Judgment::Perfect) + i);
-        const int yEdge = (int)std::lround(edgeMs * pxPerMs);
-        const int yPrev = (int)std::lround(prevEdge * pxPerMs);
-        const Rgb c = fadeToBg(judgeRgb(tier), 0.45f);  // 分段帶：淡色
-        canvas.fillRect(barCx, cy - yEdge, barCx, cy - yPrev - 1, c);   // 上（early）
-        canvas.fillRect(barCx, cy + yPrev + 1, barCx, cy + yEdge, c);   // 下（late）
-        // 分段邊界刻度
-        canvas.fillRect(barCx - (wide ? 1 : 0), cy - yEdge, barCx + (wide ? 1 : 0),
-                        cy - yEdge, kGray);
-        canvas.fillRect(barCx - (wide ? 1 : 0), cy + yEdge, barCx + (wide ? 1 : 0),
-                        cy + yEdge, kGray);
-        prevEdge = edgeMs;
+// auto-play 的按鍵：依時間排序，同時刻先放後按
+std::vector<ReplayEvent> autoPlayScript(const Beatmap& map) {
+    std::vector<ReplayEvent> script;
+    for (const ManiaNote& n : map.notes) {
+        script.push_back({static_cast<double>(n.startTime), n.column, true});
+        if (n.endTime > 0) script.push_back({static_cast<double>(n.endTime), n.column, false});
     }
-    // 0ms 中線
-    canvas.fillRect(barCx - (wide ? 1 : 0), cy, barCx + (wide ? 1 : 0), cy, kWhite);
+    std::stable_sort(script.begin(), script.end(), [](const ReplayEvent& a, const ReplayEvent& b) {
+        return a.timeMs != b.timeMs ? a.timeMs < b.timeMs : a.press < b.press;
+    });
+    return script;
+}
 
-    // 命中刻度：依有號誤差定位，依判定著色，隨時間漸淡
-    double visSum = 0.0;
-    int visN = 0;
-    for (const ErrMark& m : marks) {
-        const double dt = std::chrono::duration<double>(frameNow - m.t).count();
-        if (dt < 0.0 || dt >= kErrMarkFade) continue;
-        const float a = static_cast<float>(1.0 - dt / kErrMarkFade);
-        const double e = std::clamp(m.errMs, -windowMs, windowMs);
-        const int y = cy + (int)std::lround(e * pxPerMs);
-        canvas.fillRect(barCx - (wide ? 1 : 0), y - 1, barCx + (wide ? 1 : 0), y,
-                        fadeToBg(judgeRgb(m.j), a));
-        visSum += m.errMs;
-        ++visN;
+class PlayScreen {
+public:
+    PlayScreen(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
+               ScoreBook& scores, const Mods& mods, PreparedMap prepared, const Replay* replay,
+               const PracticeRange* practice);
+    ~PlayScreen();
+    PlayScreen(const PlayScreen&) = delete;
+    PlayScreen& operator=(const PlayScreen&) = delete;
+
+    void run();
+
+private:
+    bool handleKey(const KeyEvent& e);  // 回傳 false = 離開
+    bool handlePauseKey(const KeyEvent& e);
+    void handleLane(const KeyEvent& e, double songMs);
+    void tickClock(double dtMs);
+    void update();
+    void feed(const ReplayEvent& e);
+    void playHits(bool anyHit);
+    void finishPlay();
+    void restart();
+    void jumpTo(double targetMs);  // 跳到歌曲的指定時間（跳過前奏、練習段落起點）
+    void resume();
+    bool canSkipIntro() const;
+
+    void render(const PlayLayout& layout);
+    void drawField(const PlayLayout& layout);
+    void drawNotes(const PlayLayout& layout);
+    void drawHud(const PlayLayout& layout);
+    void drawResult();
+
+    Terminal& term_;
+    const Entry& entry_;
+    Settings& settings_;
+    ScoreBook& scores_;
+    const Mods mods_;
+    const Replay* replay_;
+    const PracticeRange* practice_;
+    const bool scripted_;  // 按鍵來自腳本而非玩家
+    const double rate_;
+    const PreparedMap prepared_;
+    const Beatmap& map_;
+    const int keyCount_;
+    const int* laneKeys_;
+    // 設定以實際毫秒計，換算到歌曲時間要乘上播放速度
+    const double offset_;
+    const double visualOffset_;
+
+    const PlayRules rules_;
+    PlaySession session_;
+    RatingTracker rating_;  // 與 session_ 吃同一串按鍵，依 osu / Quaver 規則各自判定
+    const NotePositions positions_;
+    ScoreRecord prevBest_;
+    bool recorded_ = false;  // 是否已提交本局成績
+
+    MusicRes music_;
+    std::optional<SoundRes> packHit_;
+    Sound hitSound_;
+
+    SongClock clock_{kLeadInMs};
+    bool musicStarted_ = false;
+    double songTimeMs_ = -kLeadInMs;
+    // 「觸發→發聲」延遲（歌曲域 ms）：音樂提前此量開始／尋址，讓「聽到的節拍」對齊判定線
+    // （內建 universal offset；殘差由結算 mean 校準）
+    double audioLatencyMs_ = 0.0;
+
+    bool playing_ = true, paused_ = false, failed_ = false;
+    int pauseSel_ = 0;  // 0 Resume / 1 Retry / 2 Quit
+
+    std::vector<ReplayEvent> script_;  // 重播，或 auto-play 依譜面產生
+    std::size_t nextScripted_ = 0;
+    // auto-play 的打擊聲提前送出，使發聲時刻正好落在音符上（頭與長押尾各一聲）
+    std::vector<double> autoHits_;
+    std::size_t nextAutoHit_ = 0;
+    Replay recording_;  // 本局的按鍵紀錄
+    double judgedUntilMs_ = -kLeadInMs;
+
+    double loopEndMs_ = 0.0;  // 練習：每輪結束的時間與各輪準度
+    int loops_ = 0;
+    double lastLoopAcc_ = 0.0, bestLoopAcc_ = 0.0;
+
+    PixelCanvas canvas_;
+    std::string out_;
+    PlacementDiff placements_;
+    RoundSprites sprites_;  // 圓形音符 kitty 版（shape==2）
+    int bgW_ = 0, bgH_ = 0;
+    bool hasImages_ = false;
+    std::array<Clock::time_point, 7> flashAt_{};  // 各軌道最近命中時間
+    std::array<Judgment, 7> flashJ_{};
+    std::deque<ErrMark> errMarks_;
+    FpsMeter fps_;
+    Clock::time_point frameStart_{};
+    Clock::time_point prev_{};
+};
+
+PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
+                       ScoreBook& scores, const Mods& mods, PreparedMap prepared,
+                       const Replay* replay, const PracticeRange* practice)
+    : term_(term),
+      entry_(entry),
+      settings_(settings),
+      scores_(scores),
+      mods_(mods),
+      replay_(replay),
+      practice_(practice),
+      scripted_(mods.autoPlay || replay != nullptr),
+      rate_(mods.rate()),
+      prepared_(std::move(prepared)),
+      map_(prepared_.map),
+      keyCount_(std::clamp(map_.keyCount, 4, 7)),
+      laneKeys_(settings.laneKeys(keyCount_).data()),
+      offset_(settings.audioOffsetMs * rate_),
+      visualOffset_(settings.visualOffsetMs * rate_),
+      rules_(mods.playRules()),
+      session_(map_.notes, rules_),
+      rating_(map_, rate_, practice ? map_ : applyRules(prepared_.original, mods.scoreGroup())),
+      positions_(session_.notes(), prepared_.scroll),
+      prevBest_(scores.best(entry.hash, mods.scoreGroup())),
+      music_((entry.path.parent_path() / map_.audioFilename).string().c_str()),
+      hitSound_(hit),
+      canvas_(term.cols(), term.rows()) {
+    if (music_.valid()) {
+        SetMusicVolume(music_.get(), settings.musicVolume);
+        SetMusicPitch(music_.get(), static_cast<float>(rate_));  // 改播放速度（音高一起變）
     }
-    // 近期平均誤差（左側白短槓；不伸進軌道）
-    if (wide && visN > 0) {
-        const double mean = std::clamp(visSum / visN, -windowMs, windowMs);
-        const int y = cy + (int)std::lround(mean * pxPerMs);
-        const int dashCol = std::max(barCx - 3, originCol + playCells);
-        canvas.fillRect(dashCol, y, dashCol, y, kWhite);
+    // 譜包自帶打擊取樣優先，否則用傳入的合成音
+    if (const fs::path p = findHitSound(entry.path.parent_path()); !p.empty()) {
+        packHit_.emplace(p.string().c_str());
+        if (packHit_->valid()) hitSound_ = packHit_->get();
     }
-    // 早/晚標籤（5 格寬，barCx-2 起算）
-    if (wide) {
-        canvas.putText(barCx - 2, (cy - halfH) / 8 - 1, "early", kGray);
-        canvas.putText(barCx - 2, (cy + halfH) / 8 + 1, "late", kGray);
+    SetSoundVolume(hitSound_, settings.effectVolume);
+    clock_.setRate(rate_);
+
+    // 譜面背景圖（kitty graphics）：開場傳輸一次，每幀放置到軌道兩側
+    const BeatmapInfo info = loadBeatmapInfo(entry.path);
+    if (!info.backgroundFilename.empty()) {
+        const std::string seq = transmitBackground(
+            entry.path.parent_path() / info.backgroundFilename, bgW_, bgH_);
+        hasImages_ = !seq.empty();
+        term.write(seq);
     }
+    hasImages_ = hasImages_ || settings.noteShape == 2;
+
+    if (replay) {
+        script_ = replay->events;
+    } else if (mods.autoPlay) {
+        script_ = autoPlayScript(map_);
+        for (const ReplayEvent& e : script_) autoHits_.push_back(e.timeMs);
+    }
+    recording_.mapHash = entry.hash;
+    recording_.mods = mods;
+    recording_.seed = prepared_.seed;
+
+    if (practice) {
+        loopEndMs_ = std::max(practice->toMs, mapEndMs(map_)) + kLoopGapMs * rate_;
+        restart();
+    }
+}
+
+PlayScreen::~PlayScreen() {
+    if (hasImages_) term_.write(kKittyDeleteAll);
+}
+
+// 判定一次按鍵。先推進到該時刻再處理，結果才與畫面更新頻率無關、可重現
+void PlayScreen::feed(const ReplayEvent& e) {
+    session_.advance(e.timeMs);
+    rating_.advance(e.timeMs);
+    judgedUntilMs_ = std::max(judgedUntilMs_, e.timeMs);
+    if (e.press) {
+        session_.press(e.lane, e.timeMs);
+        rating_.press(e.lane, e.timeMs);
+    } else {
+        session_.release(e.lane, e.timeMs);
+        rating_.release(e.lane, e.timeMs);
+    }
+}
+
+void PlayScreen::jumpTo(double targetMs) {
+    clock_.seek(targetMs);
+    if (music_.valid()) {
+        if (!musicStarted_) {
+            PlayMusicStream(music_.get());
+            musicStarted_ = true;
+        }
+        // 提前管線延遲的量，讓落地點的節拍準時發聲
+        audioLatencyMs_ = GetAudioOutputLatencyMs() * rate_;
+        SeekMusicStream(music_.get(), (float)((targetMs + audioLatencyMs_) / 1000.0));
+    }
+    songTimeMs_ = targetMs + offset_;
+}
+
+void PlayScreen::restart() {
+    nextScripted_ = nextAutoHit_ = 0;
+    recording_.events.clear();
+    judgedUntilMs_ = -kLeadInMs;
+    if (musicStarted_) {
+        ResumeMusicStream(music_.get());  // 若暫停中，先恢復才能正確倒回 0
+        StopMusicStream(music_.get());
+    }
+    session_ = PlaySession(map_.notes, rules_);
+    errMarks_.clear();
+    rating_.reset();
+    if (recorded_) {  // 剛打完這局已入帳，重試是新的一場
+        recorded_ = false;
+        prevBest_ = scores_.best(entry_.hash, mods_.scoreGroup());
+    }
+    clock_ = SongClock{kLeadInMs};
+    clock_.setRate(rate_);
+    musicStarted_ = false;
+    songTimeMs_ = -kLeadInMs;
+    playing_ = true;
+    paused_ = false;
+    failed_ = false;
+    if (practice_ && practice_->fromMs > kSkipLeadMs * rate_)
+        jumpTo(practice_->fromMs - kSkipLeadMs * rate_);
+}
+
+void PlayScreen::resume() {
+    paused_ = false;
+    if (musicStarted_) ResumeMusicStream(music_.get());
+    clock_.reanchor();
+}
+
+bool PlayScreen::canSkipIntro() const {
+    const int first = session_.firstNoteMs();
+    return first > kMinIntroMs && songTimeMs_ < first - kSkipLeadMs;
+}
+
+bool PlayScreen::handlePauseKey(const KeyEvent& e) {
+    if (e.code == kKeyUp || e.code == 'k') pauseSel_ = (pauseSel_ + 2) % 3;
+    if (e.code == kKeyDown || e.code == 'j') pauseSel_ = (pauseSel_ + 1) % 3;
+    if (e.code == 27) {  // Esc 續玩
+        resume();
+    } else if (e.code == 13 || e.code == 32) {
+        if (pauseSel_ == 0) resume();
+        else if (pauseSel_ == 1) restart();
+        else return false;
+    }
+    return true;
+}
+
+void PlayScreen::handleLane(const KeyEvent& e, double songMs) {
+    if (scripted_ || e.type == KeyEvent::Repeat) return;
+    const int lane = laneOf(e.code, laneKeys_, keyCount_);
+    if (lane < 0) return;
+    // 按鍵可能略早於上一幀已判定到的時刻，不得倒退
+    const ReplayEvent event{Replay::quantize(std::max(songMs, judgedUntilMs_)), lane,
+                            e.type == KeyEvent::Press};
+    recording_.events.push_back(event);
+    feed(event);
+}
+
+bool PlayScreen::handleKey(const KeyEvent& e) {
+    // 按下那一刻的歌曲時間，而非處理它的這一幀
+    const double eventMs =
+        songTimeMs_ +
+        std::chrono::duration<double, std::milli>(e.at - frameStart_).count() * rate_;
+    const bool press = (e.type == KeyEvent::Press);
+    if (press && e.code == 3) return false;  // Ctrl-C 強制回選單
+    if (press && (e.code == '`' || e.code == '~')) {  // 快速重試（任何狀態）
+        restart();
+        return true;
+    }
+    if (press && (e.code == '3' || e.code == '4' || e.code == kKeyF3 || e.code == kKeyF4)) {
+        const bool faster = (e.code == '4' || e.code == kKeyF4);  // 速度 3 慢 / 4 快
+        settings_.scrollSpeed =
+            std::clamp(settings_.scrollSpeed + (faster ? 0.1f : -0.1f), 0.5f, 4.0f);
+        return true;
+    }
+    if (paused_) return !press || handlePauseKey(e);
+    if (!playing_)  // 結算畫面 → 回選單
+        return !(press && (e.code == 13 || e.code == 32 || e.code == 27));
+    if (press && e.code == 27) {  // 開啟暫停選單
+        paused_ = true;
+        pauseSel_ = 0;
+        if (musicStarted_) PauseMusicStream(music_.get());
+        return true;
+    }
+    if (press && e.code == 32 && canSkipIntro()) {
+        jumpTo(session_.firstNoteMs() - kSkipLeadMs);
+        return true;
+    }
+    handleLane(e, eventMs);
+    return true;
+}
+
+void PlayScreen::tickClock(double dtMs) {
+    audioLatencyMs_ = GetAudioOutputLatencyMs() * rate_;  // 每幀重取（裝置可能切換）
+    const double audioPos =
+        musicStarted_ ? GetMusicAudibleMs(music_.get(), frameStart_).value_or(-1.0) : -1.0;
+    clock_.tick(dtMs, audioPos);
+    // 提前一個管線延遲起跑音樂：clock 過 0 時歌聲正好從喇叭出來
+    if (!musicStarted_ && music_.valid() && clock_.timeMs() >= -audioLatencyMs_) {
+        PlayMusicStream(music_.get());
+        musicStarted_ = true;
+    }
+    songTimeMs_ = clock_.timeMs() + offset_;
+}
+
+void PlayScreen::playHits(bool anyHit) {
+    if (mods_.autoPlay) {
+        anyHit = false;
+        const double now = clock_.timeMs();
+        for (; nextAutoHit_ < autoHits_.size() &&
+               autoHits_[nextAutoHit_] <= now + audioLatencyMs_;
+             ++nextAutoHit_)
+            if (autoHits_[nextAutoHit_] >= now) anyHit = true;  // 跳過前奏時不補發
+    }
+    if (anyHit) PlaySound(hitSound_);
+}
+
+void PlayScreen::update() {
+    if (musicStarted_) UpdateMusicStream(music_.get());
+    for (; nextScripted_ < script_.size() && script_[nextScripted_].timeMs <= songTimeMs_;
+         ++nextScripted_)
+        feed(script_[nextScripted_]);
+    session_.advance(songTimeMs_);
+    rating_.advance(songTimeMs_);
+    judgedUntilMs_ = std::max(judgedUntilMs_, songTimeMs_);
+    bool anyHit = false;
+    for (const auto& ev : session_.drainEvents()) {
+        flashAt_[ev.lane] = frameStart_;  // 命中閃光
+        flashJ_[ev.lane] = ev.judgment;
+        errMarks_.push_back({ev.errMs, ev.judgment, frameStart_});
+        if (errMarks_.size() > kMaxErrMarks) errMarks_.pop_front();
+        anyHit = true;
+    }
+    playHits(anyHit);
+    if (practice_ && songTimeMs_ >= loopEndMs_) {
+        ++loops_;
+        lastLoopAcc_ = session_.accuracy();
+        bestLoopAcc_ = std::max(bestLoopAcc_, lastLoopAcc_);
+        restart();
+        prev_ = Clock::now();  // 尋址耗時不得灌進歌曲時鐘
+        return;
+    }
+    failed_ = !practice_ && mods_.failing && session_.depleted();
+    if (failed_ || session_.finished(songTimeMs_)) finishPlay();
+}
+
+void PlayScreen::finishPlay() {
+    playing_ = false;
+    if (failed_ && musicStarted_) StopMusicStream(music_.get());
+    if (recorded_ || scripted_ || session_.score() <= 0) return;
+    ScoreRecord rec = makeScoreRecord(entry_, session_, rating_, mods_, map_.keyCount,
+                                      settings_.audioOffsetMs, failed_);
+    const std::string name = entry_.hash + "-" + std::to_string(rec.playedAt) + ".okr";
+    if (recording_.save(fs::path(kReplayDir) / name)) rec.replay = name;
+    scores_.add(std::move(rec));
+    recorded_ = true;
+}
+
+void PlayScreen::run() {
+    const RealtimeScope realtime{kFramePeriod};
+    FramePacer pacer{kFramePeriod};
+    prev_ = Clock::now();  // 載入都完成後才起算，載入時間不得灌進歌曲時鐘
+    while (true) {
+        frameStart_ = Clock::now();
+        const double dt = std::chrono::duration<double, std::milli>(frameStart_ - prev_).count();
+        prev_ = frameStart_;
+
+        term_.refreshSize();
+        if (canvas_.cols() != term_.cols() || canvas_.rows() != term_.rows()) {
+            canvas_.resize(term_.cols(), term_.rows());
+            placements_.invalidate();
+        }
+        const PlayLayout layout{term_.cols(), term_.rows(), keyCount_, settings_};
+        if (settings_.noteShape == 2 && sprites_.prepare(term_, keyCount_, layout.laneCells))
+            placements_.invalidate();
+
+        // 時鐘先於輸入：本幀按鍵要用最新的時間軸判定
+        if (playing_ && !paused_) tickClock(dt);
+        for (const KeyEvent& e : term_.poll())
+            if (!handleKey(e)) return;
+        if (playing_ && !paused_) update();
+
+        // 終端機還沒消化完上一幀就略過繪製（輸入、判定、音訊已照常更新），
+        // 下次直接畫最新狀態，延遲不會累積
+        if (term_.ready()) {
+            fps_.frame(frameStart_);
+            render(layout);
+        }
+        pacer.wait();
+    }
+}
+
+void PlayScreen::render(const PlayLayout& layout) {
+    canvas_.clear();
+    placeBackground(placements_, term_.cols(), term_.rows(), layout.originCol, layout.playCells,
+                    bgW_, bgH_);
+    if (playing_) {
+        drawField(layout);
+        drawHud(layout);
+        if (paused_) drawPauseMenu(canvas_, pauseSel_);
+    } else {
+        drawResult();
+    }
+    canvas_.flush(out_, placements_.finish());
+    term_.write(out_);
+}
+
+void PlayScreen::drawField(const PlayLayout& l) {
+    // 命中閃光：判定線上方依判定著色、淡出的亮塊（每軌獨立）
+    for (int c = 0; c < keyCount_; ++c) {
+        const double dt = std::chrono::duration<double>(frameStart_ - flashAt_[c]).count();
+        if (dt < 0.0 || dt >= kFlashDur) continue;
+        const Rgb col = fadeToBg(judgeRgb(flashJ_[c]), static_cast<float>(1.0 - dt / kFlashDur));
+        const int x = l.originCol + c * l.laneCells;
+        canvas_.fillRect(x, l.judgePxY - 10, x + l.laneCells - 1, l.judgePxY - 2, col);
+    }
+    // 判定線（3 像素粗）
+    canvas_.fillRect(l.originCol, l.judgePxY - 1, l.originCol + l.playCells - 1, l.judgePxY + 1,
+                     kWhite);
+    // Combo 大字：軌道中央、音符下層（暗灰避免干擾讀譜）
+    if (session_.combo() > 0)
+        drawBigDigits(canvas_, session_.combo(), l.originCol + l.playCells / 2, l.judgePxY / 2,
+                      kComboDim);
+    drawNotes(l);
+}
+
+void PlayScreen::drawNotes(const PlayLayout& l) {
+    const double pxPerMs = l.judgePxY / (kBaseApproachMs / settings_.scrollSpeed);
+    const auto& notes = session_.notes();
+    const NoteRenderer renderer{canvas_,
+                                sprites_,
+                                placements_,
+                                l.originCol,
+                                l.laneCells,
+                                keyCount_,
+                                l.judgePxY,
+                                settings_.noteShape,
+                                settings_.noteScale,
+                                mods_.hidden ? hiddenClipPx(l.judgePxY) : canvas_.pxH()};
+    const double now = prepared_.scroll.at(songTimeMs_ + visualOffset_);
+    const double farthest = now + (l.judgePxY + 64) / pxPerMs;  // 畫面上緣外的位置
+    for (std::size_t i = session_.firstActive(); i < notes.size(); ++i) {
+        const ManiaNote& n = notes[i];
+        if (positions_.head[i] > farthest) {
+            if (prepared_.scroll.monotonic()) break;  // 依時間排序，之後都還在畫面上方
+            if (positions_.tail[i] > farthest) continue;
+        }
+        if (session_.stateOf(i) == NoteState::Done) continue;
+        const bool holding = session_.stateOf(i) == NoteState::Holding;
+        renderer.draw(n.column, n.endTime > 0,
+                      holding ? l.judgePxY : l.judgePxY - (positions_.head[i] - now) * pxPerMs,
+                      l.judgePxY - (positions_.tail[i] - now) * pxPerMs, static_cast<int>(i) + 1);
+    }
+}
+
+void PlayScreen::drawHud(const PlayLayout& l) {
+    const int center = l.originCol + l.playCells / 2;
+    if (songTimeMs_ < 0.0)  // 倒數
+        canvas_.putText(center - 1, term_.rows() / 2,
+                        std::to_string((int)std::ceil(-songTimeMs_ / 1000.0)), kWhite);
+    if (canSkipIntro()) canvas_.putText(center - 8, l.judgeRow - 3, "SPACE: skip intro", kGray);
+
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "SCORE %08d", session_.score());
+    canvas_.putText(1, 0, buf, kWhite);
+    std::snprintf(buf, sizeof(buf), "COMBO %d", session_.combo());
+    canvas_.putText(1, 1, buf, session_.combo() > 0 ? kGold : kGray);
+    std::snprintf(buf, sizeof(buf), "ACC %.2f%%", session_.accuracy());
+    canvas_.putText(1, 2, buf, kWhite);
+    const RatingEstimate live = rating_.live(songTimeMs_);
+    std::snprintf(buf, sizeof(buf), "QR %.2f", live.quaverRating);
+    canvas_.putText(1, 3, buf, kPurple);
+    std::snprintf(buf, sizeof(buf), "PP %.2f", live.osuPP);
+    canvas_.putText(1, 4, buf, kGold);
+    std::snprintf(buf, sizeof(buf), "SPEED %.1fx %.0fms", settings_.scrollSpeed,
+                  term_.rows() * 8 * (kBaseApproachMs / settings_.scrollSpeed) / l.judgePxY);
+    canvas_.putText(1, 5, buf, kGray);
+    std::snprintf(buf, sizeof(buf), "FPS %.0f  1%%%.0f  .1%%%.0f", fps_.avg, fps_.low1,
+                  fps_.low01);
+    canvas_.putText(1, 6, buf, kGray);
+    canvas_.putText(1, 7, mods_.label(), kGold);
+    if (scripted_) canvas_.putText(1, 8, replay_ ? "REPLAY" : "AUTO", kGold);
+    if (practice_) {
+        std::snprintf(buf, sizeof(buf), "PRACTICE  loop %d", loops_ + 1);
+        canvas_.putText(1, 9, buf, kGold);
+        if (loops_ > 0) {
+            std::snprintf(buf, sizeof(buf), "last %.2f%%  best %.2f%%", lastLoopAcc_,
+                          bestLoopAcc_);
+            canvas_.putText(1, 10, buf, kWhite);
+        }
+    }
+    if (session_.lastJudgment() != Judgment::None) {
+        const std::string text = judgeName(session_.lastJudgment());
+        canvas_.putText(center - (int)text.size() / 2, l.judgeRow - 2, text,
+                        judgeRgb(session_.lastJudgment()));
+    }
+    drawLaneKeys(canvas_, l, laneKeys_);
+    drawErrorMeter(canvas_, errMarks_, frameStart_, l, rules_.windowScale);
+    if (mods_.failing) drawHealthBar(canvas_, l, session_.health());
+}
+
+// 結算（與選單歷史回放共用 drawResultScreen）
+void PlayScreen::drawResult() {
+    ResultScreenData rd =
+        makeResultData(map_.title.empty() ? entry_.label : map_.title, session_,
+                       failed_ ? rating_.live(songTimeMs_) : rating_.final(), mods_,
+                       settings_.audioOffsetMs, failed_);
+    if (scripted_) {
+        rd.footer = replay_ ? "REPLAY" : "AUTO  -  not recorded";
+        rd.footerColor = kGold;
+    } else if (failed_) {
+        rd.footer = "FAILED";
+        rd.footerColor = judgeRgb(Judgment::Miss);
+    } else if (prevBest_.valid && session_.score() > prevBest_.score) {
+        rd.footer = "NEW RECORD!";  // 破紀錄：金字 + 暗金底條
+        rd.footerColor = kGold;
+        rd.footerHighlight = true;
+    } else if (prevBest_.valid) {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "BEST  %d  %.2f%%  %s", prevBest_.score,
+                      prevBest_.accuracy, prevBest_.grade.c_str());
+        rd.footer = buf;
+    }
+    drawResultScreen(canvas_, term_.cols(), term_.rows(), rd);
 }
 
 }  // namespace
@@ -113,543 +593,8 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
               ScoreBook& scores, const Mods& requested, const Replay* replay,
               const PracticeRange* practice) {
     const Mods mods = replay ? replay->mods : requested;
-    const bool scripted = mods.autoPlay || replay;  // 按鍵來自腳本而非玩家
-    const double rate = mods.rate();
-    const ScoreGroup group = mods.scoreGroup();
-    const Beatmap original = loadBeatmap(entry.path);
-    if (original.notes.empty()) return;
-    const unsigned seed = replay ? replay->seed : std::random_device{}();
-    Beatmap map = mods.apply(original, seed);
-    // 變速以整張譜面為準，須在裁切練習段落之前算好
-    const ScrollMap scroll = settings.scrollVelocity ? ScrollMap{map} : ScrollMap{};
-    if (practice) map = clipToRange(map, *practice);
-    if (map.notes.empty()) return;
-
-    ScoreRecord prevBest = scores.best(entry.hash, group);
-    bool recorded = false;  // 是否已提交本局成績
-
-    const PlayRules rules = mods.playRules();
-    PlaySession session(map.notes, rules);
-    // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
-    RatingTracker rating{map, rate, practice ? map : applyRules(original, group)};
-    const int keyCount = std::clamp(map.keyCount, 4, 7);
-    const NotePositions positions{session.notes(), scroll};
-    const int* laneKeys = settings.laneKeys(keyCount).data();
-    // 設定以實際毫秒計，換算到歌曲時間要乘上播放速度
-    const double offset = settings.audioOffsetMs * rate;
-    const double visualOffset = settings.visualOffsetMs * rate;
-    // 「觸發→發聲」延遲（歌曲域 ms）：音樂提前此量開始／尋址，讓「聽到的節拍」對齊判定線
-    // （內建 universal offset；殘差由結算 mean 校準）
-    double audioLatencyMs = 0.0;
-    double approach = kBaseApproachMs / settings.scrollSpeed;
-
-    const fs::path audioPath = entry.path.parent_path() / map.audioFilename;
-    MusicRes music{audioPath.string().c_str()};
-    const bool haveMusic = music.valid();
-    if (haveMusic) {
-        SetMusicVolume(music.get(), settings.musicVolume);
-        SetMusicPitch(music.get(), static_cast<float>(rate));  // rate mod：改播放速度（音高一起變）
-    }
-
-    // 譜包自帶打擊取樣優先，否則用傳入的合成音
-    std::optional<SoundRes> packHit;
-    const fs::path hitPath = findHitSound(entry.path.parent_path());
-    if (!hitPath.empty()) {
-        packHit.emplace(hitPath.string().c_str());
-        if (!packHit->valid()) packHit.reset();
-    }
-    Sound& hitSound = packHit ? packHit->get() : hit;
-    SetSoundVolume(hitSound, settings.effectVolume);
-
-    SongClock clock{kLeadInMs};
-    clock.setRate(rate);
-    bool musicStarted = false;
-    double songTimeMs = -kLeadInMs;
-
-    PixelCanvas canvas(term.cols(), term.rows());
-    std::string out;
-    bool playing = true;
-    bool paused = false;
-    bool failed = false;
-    int pauseSel = 0;  // 0 Resume / 1 Retry / 2 Quit
-
-    std::array<Clock::time_point, 7> flashAt{};  // 各軌道最近命中時間
-    std::array<Judgment, 7> flashJ{};
-    constexpr double kFlashDur = 0.18;
-    std::deque<ErrMark> errMarks;  // 右側垂直命中誤差條的最近命中刻度
-
-    FpsMeter fps;
-
-    // 譜面背景圖（kitty graphics）：開場傳輸一次，每幀放置到軌道兩側
-    std::string bgXmit;
-    int bgImgW = 0, bgImgH = 0;
-    {
-        const BeatmapInfo info = loadBeatmapInfo(entry.path);
-        if (!info.backgroundFilename.empty())
-            bgXmit = transmitBackground(entry.path.parent_path() / info.backgroundFilename,
-                                        bgImgW, bgImgH);
-    }
-    const bool haveBgImg = !bgXmit.empty();
-    if (haveBgImg) term.write(bgXmit);
-    const bool kittyGfx = (settings.noteShape == 2) || haveBgImg;
-    auto cleanupImgs = [&] {
-        if (kittyGfx) term.write(kKittyDeleteAll);
-    };
-
-    // 腳本按鍵：重播，或 auto-play 依譜面產生（依時間排序，同時刻先放後按）
-    std::vector<ReplayEvent> script;
-    std::size_t nextScripted = 0;
-    // auto-play 的打擊聲提前送出，使發聲時刻正好落在音符上（頭與長押尾各一聲）
-    std::vector<double> autoHits;
-    std::size_t nextAutoHit = 0;
-    if (replay) {
-        script = replay->events;
-    } else if (mods.autoPlay) {
-        for (const ManiaNote& n : map.notes) {
-            script.push_back({static_cast<double>(n.startTime), n.column, true});
-            autoHits.push_back(n.startTime);
-            if (n.endTime > 0) {
-                script.push_back({static_cast<double>(n.endTime), n.column, false});
-                autoHits.push_back(n.endTime);
-            }
-        }
-        std::stable_sort(script.begin(), script.end(),
-                         [](const ReplayEvent& a, const ReplayEvent& b) {
-                             return a.timeMs != b.timeMs ? a.timeMs < b.timeMs
-                                                         : a.press < b.press;
-                         });
-        std::sort(autoHits.begin(), autoHits.end());
-    }
-
-    Replay recording;  // 本局的按鍵紀錄
-    recording.mapHash = entry.hash;
-    recording.mods = mods;
-    recording.seed = seed;
-    double judgedUntilMs = -kLeadInMs;
-    // 判定一次按鍵。先推進到該時刻再處理，結果才與畫面更新頻率無關、可重現
-    auto feed = [&](const ReplayEvent& e) {
-        session.advance(e.timeMs);
-        rating.advance(e.timeMs);
-        judgedUntilMs = std::max(judgedUntilMs, e.timeMs);
-        if (e.press) {
-            session.press(e.lane, e.timeMs);
-            rating.press(e.lane, e.timeMs);
-        } else {
-            session.release(e.lane, e.timeMs);
-            rating.release(e.lane, e.timeMs);
-        }
-    };
-
-    // 練習：每輪結束的時間與各輪準度
-    const double loopEndMs =
-        practice ? std::max(practice->toMs, mapEndMs(map)) + kLoopGapMs * rate : 0.0;
-    int loops = 0;
-    double lastLoopAcc = 0.0, bestLoopAcc = 0.0;
-
-    // 跳到歌曲的指定時間（跳過前奏、練習段落起點）
-    auto jumpTo = [&](double targetMs) {
-        clock.seek(targetMs);
-        if (haveMusic) {
-            if (!musicStarted) {
-                PlayMusicStream(music.get());
-                musicStarted = true;
-            }
-            // 提前管線延遲的量，讓落地點的節拍準時發聲
-            audioLatencyMs = GetAudioOutputLatencyMs() * rate;
-            SeekMusicStream(music.get(), (float)((targetMs + audioLatencyMs) / 1000.0));
-        }
-        songTimeMs = targetMs + offset;
-    };
-
-    auto restartAttempt = [&] {
-        nextScripted = nextAutoHit = 0;
-        recording.events.clear();
-        judgedUntilMs = -kLeadInMs;
-        if (musicStarted) {
-            ResumeMusicStream(music.get());  // 若暫停中，先恢復才能正確倒回 0
-            StopMusicStream(music.get());
-        }
-        session = PlaySession(map.notes, rules);
-        errMarks.clear();                  // 清空命中誤差條刻度
-        rating.reset();
-        if (recorded) {  // 剛打完這局已入帳，重試是新的一場
-            recorded = false;
-            prevBest = scores.best(entry.hash, group);
-        }
-        clock = SongClock{kLeadInMs};
-        clock.setRate(rate);
-        musicStarted = false;
-        songTimeMs = -kLeadInMs;
-        playing = true;
-        paused = false;
-        failed = false;
-        if (practice && practice->fromMs > kSkipLeadMs * rate)
-            jumpTo(practice->fromMs - kSkipLeadMs * rate);
-    };
-    if (practice) restartAttempt();
-
-    PlacementDiff placements;
-    RoundSprites sprites;  // 圓形音符 kitty 版（shape==2）
-
-    const RealtimeScope realtime{kFramePeriod};
-    FramePacer pacer{kFramePeriod};
-    auto prev = Clock::now();  // 載入都完成後才起算，載入時間不得灌進歌曲時鐘
-    while (true) {
-        const auto frameStart = Clock::now();
-        const double dt =
-            std::chrono::duration<double, std::milli>(frameStart - prev).count();
-        prev = frameStart;
-
-        term.refreshSize();
-        if (canvas.cols() != term.cols() || canvas.rows() != term.rows()) {
-            canvas.resize(term.cols(), term.rows());
-            placements.invalidate();
-        }
-
-        // 版面（每幀依終端尺寸計算）。水平單位＝格，垂直單位＝像素(rows*8)
-        const int laneCells = laneCellsFor(term.cols(), keyCount, settings);
-        const int playCells = laneCells * keyCount;
-        const int originCol = (term.cols() - playCells) / 2;
-        const int judgeRow = judgeRowFor(term.rows(), settings);
-        const int judgePxY = judgeRow * 8;
-        const double pxPerMs = judgePxY / approach;
-
-        if (settings.noteShape == 2 && sprites.prepare(term, keyCount, laneCells))
-            placements.invalidate();
-
-        // ---- 歌曲時鐘 ----（先於輸入：本幀按鍵要用最新的時間軸判定）
-        if (playing && !paused) {
-            audioLatencyMs = GetAudioOutputLatencyMs() * rate;  // 每幀重取（裝置可能切換）
-            const double audioPos =
-                musicStarted ? GetMusicAudibleMs(music.get(), frameStart).value_or(-1.0) : -1.0;
-            clock.tick(dt, audioPos);
-            // 提前一個管線延遲起跑音樂：clock 過 0 時歌聲正好從喇叭出來
-            if (!musicStarted && haveMusic && clock.timeMs() >= -audioLatencyMs) {
-                PlayMusicStream(music.get());
-                musicStarted = true;
-            }
-            songTimeMs = clock.timeMs() + offset;
-        }
-        auto resume = [&] {
-            paused = false;
-            if (musicStarted) ResumeMusicStream(music.get());
-            clock.reanchor();
-        };
-
-        // ---- 輸入 ----
-        for (const KeyEvent& e : term.poll()) {
-            // 按下那一刻的歌曲時間，而非處理它的這一幀
-            const double eventMs =
-                songTimeMs +
-                std::chrono::duration<double, std::milli>(e.at - frameStart).count() * rate;
-            const bool press = (e.type == KeyEvent::Press);
-            if (press && e.code == 3) {  // Ctrl-C 強制回選單
-                if (musicStarted) StopMusicStream(music.get());
-                cleanupImgs();
-                return;
-            }
-            if (press && (e.code == '`' || e.code == '~')) {  // 快速重試（任何狀態）
-                restartAttempt();
-                continue;
-            }
-            if (press && (e.code == '3' || e.code == '4' || e.code == kKeyF3 ||
-                          e.code == kKeyF4)) {  // 速度 3 慢 / 4 快
-                const bool faster = (e.code == '4' || e.code == kKeyF4);
-                settings.scrollSpeed =
-                    std::clamp(settings.scrollSpeed + (faster ? 0.1f : -0.1f), 0.5f, 4.0f);
-                approach = kBaseApproachMs / settings.scrollSpeed;
-                continue;
-            }
-
-            if (paused) {
-                if (!press) continue;
-                if (e.code == kKeyUp || e.code == 'k') pauseSel = (pauseSel + 2) % 3;
-                if (e.code == kKeyDown || e.code == 'j') pauseSel = (pauseSel + 1) % 3;
-                if (e.code == 27) {  // Esc 續玩
-                    resume();
-                } else if (e.code == 13 || e.code == 32) {
-                    if (pauseSel == 0) {  // Resume
-                        resume();
-                    } else if (pauseSel == 1) {  // Retry
-                        restartAttempt();
-                    } else {  // Quit
-                        if (musicStarted) StopMusicStream(music.get());
-                        cleanupImgs();
-                        return;
-                    }
-                }
-            } else if (playing) {
-                if (press && e.code == 27) {  // 開啟暫停選單
-                    paused = true;
-                    pauseSel = 0;
-                    if (musicStarted) PauseMusicStream(music.get());
-                    continue;
-                }
-                // 空白鍵跳過前奏
-                const int fn = session.firstNoteMs();
-                if (press && e.code == 32 && fn > kMinIntroMs &&
-                    songTimeMs < fn - kSkipLeadMs) {
-                    jumpTo(fn - kSkipLeadMs);
-                    continue;
-                }
-                if (scripted) continue;  // 不讀軌道輸入
-                const int lane = laneOf(e.code, laneKeys, keyCount);
-                if (lane < 0) continue;
-                if (e.type == KeyEvent::Repeat) continue;
-                // 按鍵可能略早於上一幀已判定到的時刻，不得倒退
-                const ReplayEvent event{Replay::quantize(std::max(eventMs, judgedUntilMs)), lane,
-                                        press};
-                recording.events.push_back(event);
-                feed(event);
-            } else if (press && (e.code == 13 || e.code == 32 || e.code == 27)) {
-                cleanupImgs();
-                return;  // 結算畫面 → 回選單
-            }
-        }
-
-        // ---- 更新 ----
-        if (playing && !paused) {
-            if (musicStarted) UpdateMusicStream(music.get());
-            for (; nextScripted < script.size() && script[nextScripted].timeMs <= songTimeMs;
-                 ++nextScripted)
-                feed(script[nextScripted]);
-            session.advance(songTimeMs);
-            rating.advance(songTimeMs);
-            judgedUntilMs = std::max(judgedUntilMs, songTimeMs);
-            bool anyHit = false;
-            for (const auto& ev : session.drainEvents()) {
-                flashAt[ev.lane] = frameStart;  // 命中閃光
-                flashJ[ev.lane] = ev.judgment;
-                errMarks.push_back({ev.errMs, ev.judgment, frameStart});
-                if (errMarks.size() > kMaxErrMarks) errMarks.pop_front();
-                anyHit = true;
-            }
-            if (mods.autoPlay) {
-                anyHit = false;
-                const double now = clock.timeMs();
-                for (; nextAutoHit < autoHits.size() &&
-                       autoHits[nextAutoHit] <= now + audioLatencyMs;
-                     ++nextAutoHit)
-                    if (autoHits[nextAutoHit] >= now) anyHit = true;  // 跳過前奏時不補發
-            }
-            if (anyHit) PlaySound(hitSound);
-            if (practice && songTimeMs >= loopEndMs) {
-                ++loops;
-                lastLoopAcc = session.accuracy();
-                bestLoopAcc = std::max(bestLoopAcc, lastLoopAcc);
-                restartAttempt();
-                prev = Clock::now();  // 尋址耗時不得灌進歌曲時鐘
-                continue;
-            }
-            failed = !practice && mods.failing && session.depleted();
-            if (failed || session.finished(songTimeMs)) {
-                playing = false;
-                if (failed && musicStarted) StopMusicStream(music.get());
-                if (!recorded && !scripted && session.score() > 0) {
-                    ScoreRecord rec;
-                    rec.mapHash = entry.hash;
-                    rec.path = entry.path.string();
-                    rec.playedAt = std::time(nullptr);
-                    rec.group = group;
-                    rec.keyCount = map.keyCount;
-                    rec.lanes = session.lanes();
-                    rec.mods = mods.displayTags();
-                    rec.score = session.score();
-                    rec.accuracy = session.accuracy();
-                    rec.grade = failed ? "F" : session.grade();
-                    rec.failed = failed;
-                    rec.maxCombo = session.maxCombo();
-                    rec.counts = {session.count(Judgment::Perfect),
-                                  session.count(Judgment::Great),
-                                  session.count(Judgment::Good),
-                                  session.count(Judgment::Bad),
-                                  session.count(Judgment::Miss)};
-                    rec.meanErrMs = session.meanErrorMs();
-                    rec.errSamples = session.errSamples();
-                    rec.audioOffsetMs = settings.audioOffsetMs;
-                    rec.hist = session.histogram();
-                    rec.osuCounts = rating.osuCounts();
-                    rec.quaverCounts = rating.quaverCounts();
-                    const std::string name =
-                        entry.hash + "-" + std::to_string(rec.playedAt) + ".okr";
-                    if (recording.save(fs::path(kReplayDir) / name)) rec.replay = name;
-                    scores.add(std::move(rec));
-                    recorded = true;
-                }
-            }
-        }
-
-        // ---- 渲染 ----
-        // 終端機還沒消化完上一幀就略過繪製（輸入、判定、音訊已照常更新），
-        // 下次直接畫最新狀態，延遲不會累積
-        if (!term.ready()) {
-            pacer.wait();
-            continue;
-        }
-        fps.frame(frameStart);
-        canvas.clear();
-        placeBackground(placements, term.cols(), term.rows(), originCol, playCells, bgImgW,
-                        bgImgH);
-        if (playing) {
-            // 命中閃光：判定線上方依判定著色、淡出的亮塊（每軌獨立）
-            for (int c = 0; c < keyCount; ++c) {
-                const double dt2 =
-                    std::chrono::duration<double>(frameStart - flashAt[c]).count();
-                if (dt2 < 0.0 || dt2 >= kFlashDur) continue;
-                const float a = static_cast<float>(1.0 - dt2 / kFlashDur);
-                const Rgb col = fadeToBg(judgeRgb(flashJ[c]), a);
-                const int cx0 = originCol + c * laneCells;
-                canvas.fillRect(cx0, judgePxY - 10, cx0 + laneCells - 1, judgePxY - 2, col);
-            }
-            // 判定線（3 像素粗）
-            canvas.fillRect(originCol, judgePxY - 1, originCol + playCells - 1, judgePxY + 1,
-                            kWhite);
-            // Combo 大字：軌道中央、音符下層（暗灰避免干擾讀譜）
-            if (session.combo() > 0)
-                drawBigDigits(canvas, session.combo(), originCol + playCells / 2,
-                              judgePxY / 2, kComboDim);
-            // 音符
-            const auto& notes = session.notes();
-            const double drawTimeMs = songTimeMs + visualOffset;
-            const NoteRenderer renderer{
-                canvas,   sprites,  placements,         originCol,          laneCells,
-                keyCount, judgePxY, settings.noteShape, settings.noteScale,
-                mods.hidden ? hiddenClipPx(judgePxY) : canvas.pxH()};
-            const double now = scroll.at(drawTimeMs);
-            const double farthest = now + (judgePxY + 64) / pxPerMs;  // 畫面上緣外的位置
-            for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {
-                const ManiaNote& n = notes[i];
-                if (positions.head[i] > farthest) {
-                    if (scroll.monotonic()) break;  // 依時間排序，之後都還在畫面上方
-                    if (positions.tail[i] > farthest) continue;
-                }
-                if (session.stateOf(i) == NoteState::Done) continue;
-                const bool holding = session.stateOf(i) == NoteState::Holding;
-                renderer.draw(n.column, n.endTime > 0,
-                              holding ? judgePxY : judgePxY - (positions.head[i] - now) * pxPerMs,
-                              judgePxY - (positions.tail[i] - now) * pxPerMs,
-                              static_cast<int>(i) + 1);
-            }
-
-            // 倒數
-            if (songTimeMs < 0.0) {
-                const int sec = (int)std::ceil(-songTimeMs / 1000.0);
-                canvas.putText(originCol + playCells / 2 - 1, term.rows() / 2,
-                               std::to_string(sec), kWhite);
-            }
-            // 跳過前奏提示
-            const int fn = session.firstNoteMs();
-            if (fn > kMinIntroMs && songTimeMs < fn - kSkipLeadMs) {
-                const char* h = "SPACE: skip intro";
-                canvas.putText(originCol + playCells / 2 - 8, judgeRow - 3, h, kGray);
-            }
-
-            // HUD
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "SCORE %08d", session.score());
-            canvas.putText(1, 0, buf, kWhite);
-            std::snprintf(buf, sizeof(buf), "COMBO %d", session.combo());
-            canvas.putText(1, 1, buf, session.combo() > 0 ? kGold : kGray);
-            std::snprintf(buf, sizeof(buf), "ACC %.2f%%", session.accuracy());
-            canvas.putText(1, 2, buf, kWhite);
-            const RatingEstimate liveShown = rating.live(songTimeMs);
-            std::snprintf(buf, sizeof(buf), "QR %.2f", liveShown.quaverRating);
-            canvas.putText(1, 3, buf, kPurple);
-            std::snprintf(buf, sizeof(buf), "PP %.2f", liveShown.osuPP);
-            canvas.putText(1, 4, buf, kGold);
-            std::snprintf(buf, sizeof(buf), "SPEED %.1fx %.0fms", settings.scrollSpeed,
-                          (term.rows() * 8) / pxPerMs);
-            canvas.putText(1, 5, buf, kGray);
-            canvas.putText(1, 7, mods.label(), kGold);
-            if (practice) {
-                std::snprintf(buf, sizeof(buf), "PRACTICE  loop %d", loops + 1);
-                canvas.putText(1, 9, buf, kGold);
-                if (loops > 0) {
-                    std::snprintf(buf, sizeof(buf), "last %.2f%%  best %.2f%%", lastLoopAcc,
-                                  bestLoopAcc);
-                    canvas.putText(1, 10, buf, kWhite);
-                }
-            }
-            if (scripted) canvas.putText(1, 8, replay ? "REPLAY" : "AUTO", kGold);
-            std::snprintf(buf, sizeof(buf), "FPS %.0f  1%%%.0f  .1%%%.0f", fps.avg, fps.low1,
-                          fps.low01);
-            canvas.putText(1, 6, buf, kGray);
-            if (session.lastJudgment() != Judgment::None) {
-                const char* jt = judgeName(session.lastJudgment());
-                canvas.putText(originCol + playCells / 2 - (int)std::string(jt).size() / 2,
-                               judgeRow - 2, jt, judgeRgb(session.lastJudgment()));
-            }
-            // 鍵位提示
-            for (int c = 0; c < keyCount; ++c) {
-                std::string k = (laneKeys[c] == 32)
-                                    ? "SP"
-                                    : std::string(1, (char)normKey(laneKeys[c]));
-                canvas.putText(originCol + c * laneCells + laneCells / 2, judgeRow + 1, k,
-                               kGray);
-            }
-            // 右側垂直命中誤差條
-            drawErrorMeter(canvas, errMarks, frameStart, originCol, playCells, rules.windowScale);
-            if (mods.failing) {  // 血量條：軌道左側，由下往上
-                const double h = session.health() / 100.0;
-                const Rgb c = h > 0.5 ? judgeRgb(Judgment::Great)
-                                      : (h > 0.25 ? kGold : judgeRgb(Judgment::Miss));
-                const int x = originCol - 2;
-                canvas.fillRect(x, 0, x, judgePxY, kScrollTrack);
-                if (h > 0.0)
-                    canvas.fillRect(x, judgePxY - (int)std::lround(h * judgePxY), x, judgePxY, c);
-            }
-            // 暫停選單（疊在凍結畫面上）
-            if (paused) {
-                const int cx = term.cols() / 2;
-                const int my = term.rows() / 2 - 2;
-                canvas.putText(cx - 3, my - 2, "PAUSED", kWhite);
-                const char* items[] = {"Resume", "Retry", "Quit"};
-                for (int i = 0; i < 3; ++i) {
-                    const bool sel = (i == pauseSel);
-                    const std::string line =
-                        (sel ? "> " : "  ") + std::string(items[i]);
-                    canvas.putText(cx - 4, my + i, line, sel ? kGold : kGray);
-                }
-            }
-        } else {
-            // 結算（與選單歷史回放共用 drawResultScreen）
-            ResultScreenData rd;
-            rd.title = map.title.empty() ? entry.label : map.title;
-            rd.grade = failed ? "F" : session.grade();
-            rd.accuracy = session.accuracy();
-            rd.score = session.score();
-            rd.maxCombo = session.maxCombo();
-            rd.rating = failed ? rating.live(songTimeMs) : rating.final();
-            rd.mods = mods.label();
-            rd.counts = {session.count(Judgment::Perfect), session.count(Judgment::Great),
-                         session.count(Judgment::Good), session.count(Judgment::Bad),
-                         session.count(Judgment::Miss)};
-            rd.hist = session.histogram();
-            rd.errSamples = session.errSamples();
-            rd.meanErrMs = session.meanErrorMs();
-            rd.suggestedOffsetMs = settings.audioOffsetMs - (int)std::lround(rd.meanErrMs);
-            char fbuf[48];
-            if (scripted) {
-                rd.footer = replay ? "REPLAY" : "AUTO  -  not recorded";
-                rd.footerColor = kGold;
-            } else if (failed) {
-                rd.footer = "FAILED";
-                rd.footerColor = judgeRgb(Judgment::Miss);
-            } else if (prevBest.valid && session.score() > prevBest.score) {
-                rd.footer = "NEW RECORD!";  // 破紀錄：金字 + 暗金底條
-                rd.footerColor = kGold;
-                rd.footerHighlight = true;
-            } else if (prevBest.valid) {
-                std::snprintf(fbuf, sizeof(fbuf), "BEST  %d  %.2f%%  %s", prevBest.score,
-                              prevBest.accuracy, prevBest.grade.c_str());
-                rd.footer = fbuf;
-                rd.footerColor = kGray;
-            }
-            drawResultScreen(canvas, term.cols(), term.rows(), rd);
-        }
-
-        canvas.flush(out, placements.finish());
-        term.write(out);
-        pacer.wait();
-    }
+    PreparedMap prepared = prepareMap(entry, mods, settings, replay, practice);
+    if (prepared.map.notes.empty()) return;
+    PlayScreen{term, entry, settings, hit, scores, mods, std::move(prepared), replay, practice}
+        .run();
 }

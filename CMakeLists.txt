@@ -116,12 +116,18 @@ add_executable(overkey-tui
     src/app/graphics.cpp
     src/app/help_screen.cpp
     src/app/history_screen.cpp
+    src/app/map_preview.cpp
     src/app/menu.cpp
+    src/app/menu_info.cpp
+    src/app/metric_worker.cpp
     src/app/note_renderer.cpp
+    src/app/play_hud.cpp
+    src/app/play_result.cpp
     src/app/play_screen.cpp
     src/app/practice_screen.cpp
     src/app/result_screen.cpp
     src/app/settings_screen.cpp
+    src/app/song_list.cpp
     src/app/stats_screen.cpp
     src/app/ui_common.cpp
     src/tui.cpp

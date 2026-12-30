@@ -75,15 +75,12 @@ int main(int argc, char* argv[]) {
         mods.judge = static_cast<JudgeLevel>(settings.judgeLevel);
         mods.judgeReleases = settings.judgeReleases;
         // 排序／分組狀態：跨場次保留，並經由 overkey-cache.txt 跨啟動保留
-        SortKey sortKey = static_cast<SortKey>(cache.sortKey());
-        bool sortAsc = cache.sortAsc();
+        SongListView view{static_cast<SortKey>(cache.sortKey()), cache.sortAsc(), kKeyFilterAll,
+                          false};
         Favorites favorites{kFavoritesFile};
-        bool favoritesOnly = false;
-        int keyFilter = kKeyFilterAll;     // 鍵數篩選狀態（跨場次保留，不存檔）
         while (true) {
-            const int choice = runMenu(term, entries, selected, settings, mods,
-                                       scores, importer, mapsDir, sortKey, sortAsc,
-                                       keyFilter, cache, favorites, favoritesOnly);
+            const int choice = runMenu(term, entries, selected, settings, mods, scores, importer,
+                                       mapsDir, view, cache, favorites);
             if (choice == kMenuQuit) break;
             if (choice == kMenuSettings) {
                 runSettings(term, settings);

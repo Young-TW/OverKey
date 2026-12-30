@@ -8,6 +8,7 @@
 #include "app/history_screen.h"
 #include "app/menu.h"
 #include "app/play_screen.h"
+#include "app/practice_screen.h"
 #include "app/result_screen.h"
 #include "app/settings_screen.h"
 #include "app/stats_screen.h"
@@ -104,6 +105,14 @@ int main(int argc, char* argv[]) {
             }
             if (choice == kMenuStats) {
                 runStats(term, entries, scores);
+                continue;
+            }
+            if (choice == kMenuPractice) {
+                const Entry entry = entries[selected];
+                Mods practiceMods = mods;  // 練習時調整的倍率不影響正式遊玩
+                PracticeRange range;
+                while (runPracticeSetup(term, entry, practiceMods, range))
+                    playSong(term, entry, settings, hit, scores, practiceMods, nullptr, &range);
                 continue;
             }
             if (choice == kMenuHistory) {

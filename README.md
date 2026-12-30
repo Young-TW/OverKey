@@ -68,6 +68,8 @@ and `.qua` formats.
   and No LN are rated for what they are and keep separate bests; Auto-play is not recorded.
 - **Statistics** (`t`): weighted pp and Quaver totals, best grades, top plays, activity and
   accuracy per lane, which shows the finger that lags behind.
+- **Practice mode** (`x`): pick a section on the density chart (the hardest part is
+  preselected), set the rate and loop it, with the accuracy of the last and best loop.
 - **Replays**: every finished play is saved to `replays/` (a few KB each). Press `w` in the
   history to watch it.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
@@ -188,6 +190,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | View best-run result (in menu) | `r` |
 | Play history (in menu) | `h` |
 | Statistics (in menu) | `t` |
+| Practice a section (in menu) | `x` |
 | Favorite / favorites only (in menu) | `f` / `F` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
 | Menu navigate | `↑↓` or `j k`, Enter, `q` |

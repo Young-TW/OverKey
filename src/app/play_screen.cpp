@@ -31,6 +31,7 @@ namespace {
 constexpr double kSkipLeadMs = 2000.0;  // 跳過前奏後落在第一個音符前多少 ms
 constexpr double kMinIntroMs = 3000.0;  // 前奏長於此才可跳過
 constexpr double kLeadInMs = 2000.0;
+constexpr double kLoopGapMs = 500.0;    // 練習段落結束到重新開始的間隔
 
 // osu 風垂直命中誤差條（譜面右側，上 = 早 / 下 = 晚）：中線 0ms，
 // 判定視窗分段著色，每次命中留下漸淡刻度，左側白短槓為近期平均誤差。
@@ -109,7 +110,8 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
 }  // namespace
 
 void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
-              ScoreBook& scores, const Mods& requested, const Replay* replay) {
+              ScoreBook& scores, const Mods& requested, const Replay* replay,
+              const PracticeRange* practice) {
     const Mods mods = replay ? replay->mods : requested;
     const bool scripted = mods.autoPlay || replay;  // 按鍵來自腳本而非玩家
     const double rate = mods.rate();
@@ -117,16 +119,20 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     const Beatmap original = loadBeatmap(entry.path);
     if (original.notes.empty()) return;
     const unsigned seed = replay ? replay->seed : std::random_device{}();
-    const Beatmap map = mods.apply(original, seed);
+    Beatmap map = mods.apply(original, seed);
+    // 變速以整張譜面為準，須在裁切練習段落之前算好
+    const ScrollMap scroll = settings.scrollVelocity ? ScrollMap{map} : ScrollMap{};
+    if (practice) map = clipToRange(map, *practice);
+    if (map.notes.empty()) return;
 
     ScoreRecord prevBest = scores.best(entry.hash, group);
     bool recorded = false;  // 是否已提交本局成績
 
     const PlayRules rules = mods.playRules();
     PlaySession session(map.notes, rules);
-    RatingTracker rating{map, rate, applyRules(original, group)};  // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
+    // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
+    RatingTracker rating{map, rate, practice ? map : applyRules(original, group)};
     const int keyCount = std::clamp(map.keyCount, 4, 7);
-    const ScrollMap scroll = settings.scrollVelocity ? ScrollMap{map} : ScrollMap{};
     const NotePositions positions{session.notes(), scroll};
     const int* laneKeys = settings.laneKeys(keyCount).data();
     // 設定以實際毫秒計，換算到歌曲時間要乘上播放速度
@@ -234,6 +240,27 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         }
     };
 
+    // 練習：每輪結束的時間與各輪準度
+    const double loopEndMs =
+        practice ? std::max(practice->toMs, mapEndMs(map)) + kLoopGapMs * rate : 0.0;
+    int loops = 0;
+    double lastLoopAcc = 0.0, bestLoopAcc = 0.0;
+
+    // 跳到歌曲的指定時間（跳過前奏、練習段落起點）
+    auto jumpTo = [&](double targetMs) {
+        clock.seek(targetMs);
+        if (haveMusic) {
+            if (!musicStarted) {
+                PlayMusicStream(music.get());
+                musicStarted = true;
+            }
+            // 提前管線延遲的量，讓落地點的節拍準時發聲
+            audioLatencyMs = GetAudioOutputLatencyMs() * rate;
+            SeekMusicStream(music.get(), (float)((targetMs + audioLatencyMs) / 1000.0));
+        }
+        songTimeMs = targetMs + offset;
+    };
+
     auto restartAttempt = [&] {
         nextScripted = nextAutoHit = 0;
         recording.events.clear();
@@ -256,7 +283,10 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         playing = true;
         paused = false;
         failed = false;
+        if (practice && practice->fromMs > kSkipLeadMs * rate)
+            jumpTo(practice->fromMs - kSkipLeadMs * rate);
     };
+    if (practice) restartAttempt();
 
     PlacementDiff placements;
     RoundSprites sprites;  // 圓形音符 kitty 版（shape==2）
@@ -359,17 +389,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                 const int fn = session.firstNoteMs();
                 if (press && e.code == 32 && fn > kMinIntroMs &&
                     songTimeMs < fn - kSkipLeadMs) {
-                const double target = fn - kSkipLeadMs;
-                clock.seek(target);
-                if (haveMusic) {
-                    if (!musicStarted) {
-                        PlayMusicStream(music.get());
-                        musicStarted = true;
-                    }
-                    // 提前管線延遲的量，讓落地點的節拍準時發聲
-                    SeekMusicStream(music.get(), (float)((target + audioLatencyMs) / 1000.0));
-                }
-                    songTimeMs = target + offset;
+                    jumpTo(fn - kSkipLeadMs);
                     continue;
                 }
                 if (scripted) continue;  // 不讀軌道輸入
@@ -413,7 +433,15 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     if (autoHits[nextAutoHit] >= now) anyHit = true;  // 跳過前奏時不補發
             }
             if (anyHit) PlaySound(hitSound);
-            failed = mods.failing && session.depleted();
+            if (practice && songTimeMs >= loopEndMs) {
+                ++loops;
+                lastLoopAcc = session.accuracy();
+                bestLoopAcc = std::max(bestLoopAcc, lastLoopAcc);
+                restartAttempt();
+                prev = Clock::now();  // 尋址耗時不得灌進歌曲時鐘
+                continue;
+            }
+            failed = !practice && mods.failing && session.depleted();
             if (failed || session.finished(songTimeMs)) {
                 playing = false;
                 if (failed && musicStarted) StopMusicStream(music.get());
@@ -533,6 +561,15 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                           (term.rows() * 8) / pxPerMs);
             canvas.putText(1, 5, buf, kGray);
             canvas.putText(1, 7, mods.label(), kGold);
+            if (practice) {
+                std::snprintf(buf, sizeof(buf), "PRACTICE  loop %d", loops + 1);
+                canvas.putText(1, 9, buf, kGold);
+                if (loops > 0) {
+                    std::snprintf(buf, sizeof(buf), "last %.2f%%  best %.2f%%", lastLoopAcc,
+                                  bestLoopAcc);
+                    canvas.putText(1, 10, buf, kWhite);
+                }
+            }
             if (scripted) canvas.putText(1, 8, replay ? "REPLAY" : "AUTO", kGold);
             std::snprintf(buf, sizeof(buf), "FPS %.0f  1%%%.0f  .1%%%.0f", fps.avg, fps.low1,
                           fps.low01);

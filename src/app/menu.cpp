@@ -444,6 +444,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (e.code == 'k' || e.code == kKeyUp) stepSel(-1);
             if (e.code == 'r' && scores.best(entries[selected].hash, mods.scoreGroup()).valid)
                 return leave(kMenuResult);  // 回放歷史最佳結算
+            if (e.code == 'x') return leave(kMenuPractice);
             if (e.code == 'h' && !scores.history(entries[selected].hash).empty())
                 return leave(kMenuHistory);
             if (e.code == 13 || e.code == 32) return leave(selected);
@@ -736,7 +737,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         canvas.putText(2, 2,
                        searching ? "words, or star>4 qd<20 keys=7 length<3:00 notes>1000 acc<95 grade>=A "
                                    "played<7   enter play   esc clear"
-                                 : "enter play  r best  h history  p preview  f favorite  F favorites only  "
+                                 : "enter play  r best  h history  p preview  x practice  f favorite  F favorites only  "
                                    "/ search  s/S sort  4-7 keys  t stats  m mods  tab settings  q quit",
                        kGray);
         {  // 鍵數篩選指示（右側）：亮金＝顯示、灰＝隱藏

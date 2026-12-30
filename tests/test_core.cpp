@@ -16,6 +16,7 @@
 #include "mods.h"
 #include "play.h"
 #include "pp.h"
+#include "practice.h"
 #include "rating_tracker.h"
 #include "replay.h"
 #include "scores.h"
@@ -671,6 +672,25 @@ void testScroll() {
     CHECK(ScrollMap{flat}.constant());
 }
 
+void testPractice() {
+    std::printf("practice\n");
+    Beatmap map;
+    for (int t = 0; t < 60000; t += 1000) map.notes.push_back({0, t, -1});
+    for (int t = 30000; t < 40000; t += 100) map.notes.push_back({1, t, -1});
+    map.notes.push_back({2, 58000, 65000});
+    CHECK(mapEndMs(map) == 65000);
+    PracticeRange r = densestRange(map, 10000);
+    CHECK(r.fromMs >= 29000 && r.fromMs <= 30000 && r.toMs - r.fromMs == 10000);
+    const Beatmap clip = clipToRange(map, PracticeRange{58000, 59000});
+    CHECK(clip.notes.size() == 3 && clip.notes.back().endTime == 65000);
+    r.moveFrom(1e9);
+    CHECK(r.toMs - r.fromMs == PracticeRange::kMinLengthMs);
+    r.moveFrom(-1e9);
+    r.moveTo(1e9, 65000);
+    CHECK(r.fromMs == 0 && r.toMs == 65000);
+    CHECK(densestRange(Beatmap{}).toMs >= PracticeRange::kMinLengthMs);
+}
+
 // 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
 // Quaver.API 0.0.5）對同一份音符算出。
 std::vector<ManiaNote> generatedChart(int keys, unsigned seed) {
@@ -1244,6 +1264,7 @@ int main() {
     testSongClockSync();
     testSongClockPastAudioEnd();
     testMods();
+    testPractice();
     testScroll();
     testStats();
     testSearch();

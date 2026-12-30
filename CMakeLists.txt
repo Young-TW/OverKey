@@ -55,6 +55,7 @@ add_library(overkey_core STATIC
     src/scores.cpp
     src/mods.cpp
     src/replay.cpp
+    src/practice.cpp
     src/favorites.cpp
     src/map_import.cpp
     src/pp.cpp
@@ -117,6 +118,7 @@ add_executable(overkey-tui
     src/app/menu.cpp
     src/app/note_renderer.cpp
     src/app/play_screen.cpp
+    src/app/practice_screen.cpp
     src/app/result_screen.cpp
     src/app/settings_screen.cpp
     src/app/stats_screen.cpp
@@ -136,7 +138,7 @@ install(FILES README.md DESTINATION share/doc/OverKey)
 # 測試：只編 core 原始碼，headless 可跑
 enable_testing()
 # test_core 加 src/tui.cpp：PixelCanvas（UTF-8 排版/背景色）的 headless 單元測試
-add_executable(test_core tests/test_core.cpp src/map.cpp src/scroll.cpp src/play.cpp src/scores.cpp src/mods.cpp src/replay.cpp src/favorites.cpp src/pp.cpp src/rating_tracker.cpp src/library.cpp src/search.cpp src/stats.cpp src/metric_cache.cpp src/tui.cpp src/kitty_gfx.cpp src/frame_pacer.cpp)
+add_executable(test_core tests/test_core.cpp src/map.cpp src/scroll.cpp src/play.cpp src/scores.cpp src/mods.cpp src/replay.cpp src/practice.cpp src/favorites.cpp src/pp.cpp src/rating_tracker.cpp src/library.cpp src/search.cpp src/stats.cpp src/metric_cache.cpp src/tui.cpp src/kitty_gfx.cpp src/frame_pacer.cpp)
 target_include_directories(test_core PRIVATE ./include)
 target_link_libraries(test_core PRIVATE Threads::Threads)
 add_test(NAME core COMMAND test_core)

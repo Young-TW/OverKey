@@ -30,13 +30,13 @@ int toStoredKey(int kittyCode) {
 void runSettings(Terminal& term, Settings& settings) {
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
-    // 前 7 項為數值欄位，之後每種鍵數一段（7K、6K、5K、4K）
-    constexpr int kNumNumeric = 7;
+    // 前 10 項為數值欄位，之後每種鍵數一段（7K、6K、5K、4K）
+    constexpr int kNumNumeric = 10;
     constexpr int kKeyCounts[] = {7, 6, 5, 4};
     constexpr int kNumKeyCols = 4;
     constexpr int kFieldBase[kNumKeyCols] = {kNumNumeric, kNumNumeric + 7,
                                              kNumNumeric + 7 + 6, kNumNumeric + 7 + 6 + 5};
-    constexpr int kFields = kNumNumeric + 7 + 6 + 5 + 4;  // 29
+    constexpr int kFields = kNumNumeric + 7 + 6 + 5 + 4;
     int selected = 0;
     int rebinding = -1;
     // 欄位索引 → 對應 keybind 槽（nullptr 表非鍵位欄位）
@@ -93,6 +93,16 @@ void runSettings(Terminal& term, Settings& settings) {
                 settings.noteScale = std::clamp(settings.noteScale + dir * 0.1f, 0.5f, 3.0f);
             else if (selected == 6 && dir)
                 settings.noteShape = (settings.noteShape + (dir > 0 ? 1 : 2)) % 3;
+            else if (selected == 7 && dir) {
+                settings.theme = (std::min(settings.theme, themeCount() - 1) + dir + themeCount()) %
+                                 themeCount();
+                applyTheme(settings);
+            } else if (selected == 8 && dir)
+                settings.laneWidth = std::clamp(settings.laneWidth + dir, Settings::kLaneWidthMin,
+                                                Settings::kLaneWidthMax);
+            else if (selected == 9 && dir)
+                settings.judgeLineRow = std::clamp(
+                    settings.judgeLineRow + dir, Settings::kJudgeRowMin, Settings::kJudgeRowMax);
             else if (selected >= kNumNumeric && (e.code == 13 || e.code == 32))
                 rebinding = selected;
         }
@@ -121,6 +131,14 @@ void runSettings(Terminal& term, Settings& settings) {
         row(5, "Note height", buf, y++);
         const char* shapeName[] = {"Bar", "Round", "Round (kitty*)"};
         row(6, "Note shape", shapeName[std::clamp(settings.noteShape, 0, 2)], y++);
+        row(7, "Theme", themeName(settings.theme), y);
+        for (int c = 0; c < 7; ++c)  // 7K 配色預覽
+            canvas.fillRect(40 + c * 3, y * 8 + 1, 41 + c * 3, y * 8 + 6, laneColor(c, 7));
+        ++y;
+        std::snprintf(buf, sizeof(buf), "%d", settings.laneWidth);
+        row(8, "Max lane width", buf, y++);
+        std::snprintf(buf, sizeof(buf), "%d rows up", settings.judgeLineRow);
+        row(9, "Judgment line", buf, y++);
         ++y;
         // 鍵位區：4 個直欄（7K／6K／5K／4K），欄內由上往下為 Lane 1..N
         auto colRow = [&](int idx, const char* label, const std::string& val, int x, int ry) {

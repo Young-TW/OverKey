@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 
 namespace {
 
@@ -43,6 +44,16 @@ const uint8_t* bigGlyphOf(char c) {
     }
 }
 
+constexpr Theme kThemes[] = {
+    {"Classic", kSky, kWhite, kGold},
+    {"Ocean", {64, 224, 208}, {70, 130, 220}, {235, 235, 235}},
+    {"Sakura", {255, 150, 190}, {250, 225, 235}, {190, 110, 220}},
+    {"Forest", {120, 200, 90}, {225, 235, 190}, {235, 150, 60}},
+    {"Mono", {200, 200, 200}, {140, 140, 140}, {240, 240, 240}},
+    {"Custom", kSky, kWhite, kGold},  // 顏色取自設定檔的 customColors
+};
+Theme g_theme = kThemes[0];
+
 }  // namespace
 
 // Quaver 難度值的配色階（藍→綠→黃→橘→紅→紫，對應約 0–25+ 的 rating 帶）
@@ -55,10 +66,33 @@ Rgb diffRgb(double diff) {
     return kPurple;
 }
 
-// 依鍵數產生音軌配色：奇數鍵正中央為金色，其餘藍/白交替
+int themeCount() { return static_cast<int>(std::size(kThemes)); }
+
+const char* themeName(int index) { return kThemes[std::clamp(index, 0, themeCount() - 1)].name; }
+
+void applyTheme(const Settings& settings) {
+    g_theme = kThemes[std::clamp(settings.theme, 0, themeCount() - 1)];
+    if (settings.theme < themeCount() - 1) return;
+    auto rgb = [](int hex) {
+        return Rgb{static_cast<uint8_t>(hex >> 16), static_cast<uint8_t>(hex >> 8),
+                   static_cast<uint8_t>(hex)};
+    };
+    g_theme.a = rgb(settings.customColors[0]);
+    g_theme.b = rgb(settings.customColors[1]);
+    g_theme.center = rgb(settings.customColors[2]);
+}
+
 Rgb laneColor(int col, int keyCount) {
-    if (keyCount % 2 == 1 && col == keyCount / 2) return kGold;
-    return (col % 2 == 0) ? kSky : kWhite;
+    if (keyCount % 2 == 1 && col == keyCount / 2) return g_theme.center;
+    return (col % 2 == 0) ? g_theme.a : g_theme.b;
+}
+
+int laneCellsFor(int cols, int keyCount, const Settings& settings) {
+    return std::clamp((cols - 4) / keyCount, 2, settings.laneWidth);
+}
+
+int judgeRowFor(int rows, const Settings& settings) {
+    return std::max(rows / 2, rows - settings.judgeLineRow);
 }
 
 Rgb judgeRgb(Judgment j) {

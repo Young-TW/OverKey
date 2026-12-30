@@ -8,6 +8,9 @@
 class Viewport;
 
 struct Settings {
+    static constexpr int kLaneWidthMin = 2, kLaneWidthMax = 24;
+    static constexpr int kJudgeRowMin = 3, kJudgeRowMax = 15;
+
     int audioOffsetMs = 0;       // 加到歌曲時鐘的偏移（正值＝視判定整體延後）
     int visualOffsetMs = 0;      // 只移動畫面的偏移（正值＝音符提早抵達判定線，補償螢幕延遲）
     float scrollSpeed = 1.0f;    // 下落速度倍率（越大越快）
@@ -16,6 +19,11 @@ struct Settings {
     float noteScale = 1.0f;      // 音符厚度倍率
     int judgeLevel = 1;          // 判定難度：0=Easy 1=Normal 2=Hard
     bool judgeReleases = false;  // 長押尾端依放開時機判定
+    // 外觀
+    int theme = 0;               // 軌道配色（見 ui_common 的 themes()）；最後一項為自訂
+    std::array<int, 3> customColors{0x66BFFF, 0xEBEBEB, 0xFFCB00};  // 奇數軌、偶數軌、中央軌
+    int laneWidth = 12;          // 軌道寬度上限（格）
+    int judgeLineRow = 3;        // 判定線距底部的列數
     int noteShape = 0;           // 0=Bar 1=Round 2=Round(kitty 圖片, 實驗性)
     // 7K 鍵位（raylib keycode）；預設 S D F SPACE J K L
     std::array<int, 7> keys{83, 68, 70, 32, 74, 75, 76};

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "play.h"
+#include "settings.h"
 #include "tui.h"
 
 // 各畫面共用的配色、大字與按鍵工具
@@ -34,7 +35,20 @@ inline constexpr auto kFramePeriod = std::chrono::microseconds(1000000 / 500);  
 inline constexpr auto kMenuPeriod = std::chrono::milliseconds(8);  // 選單／預覽 125fps
 
 Rgb diffRgb(double diff);                 // Quaver 難度值的配色階
-Rgb laneColor(int col, int keyCount);     // 奇數鍵正中央為金色，其餘藍/白交替
+
+// 軌道配色：外側起交替使用 a / b，奇數鍵的正中央用 center
+struct Theme {
+    const char* name;
+    Rgb a, b, center;
+};
+int themeCount();
+const char* themeName(int index);
+void applyTheme(const Settings& settings);  // 設定變更後呼叫
+Rgb laneColor(int col, int keyCount);
+// 軌道寬度（格）與判定線所在列，依終端尺寸與設定計算
+int laneCellsFor(int cols, int keyCount, const Settings& settings);
+int judgeRowFor(int rows, const Settings& settings);
+
 Rgb judgeRgb(Judgment j);
 Rgb gradeRgb(const char* g);
 Rgb fadeToBg(Rgb c, float a);             // 往背景色縮淡（a=1 原色，a=0 背景）

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -45,6 +46,19 @@ Settings loadSettings(const std::filesystem::path& file) {
                 s.judgeLevel = std::clamp(std::stoi(val), 0, 2);
             } else if (key == "judgeReleases") {
                 s.judgeReleases = std::stoi(val) != 0;
+            } else if (key == "theme") {
+                s.theme = std::max(0, std::stoi(val));
+            } else if (key == "customColors") {  // 十六進位 RRGGBB，逗號分隔
+                std::stringstream ss(val);
+                std::string tok;
+                for (int& c : s.customColors)
+                    if (std::getline(ss, tok, ',')) c = std::stoi(trim(tok), nullptr, 16) & 0xFFFFFF;
+            } else if (key == "laneWidth") {
+                s.laneWidth = std::clamp(std::stoi(val), Settings::kLaneWidthMin,
+                                         Settings::kLaneWidthMax);
+            } else if (key == "judgeLineRow") {
+                s.judgeLineRow = std::clamp(std::stoi(val), Settings::kJudgeRowMin,
+                                            Settings::kJudgeRowMax);
             } else if (key == "noteShape") {
                 s.noteShape = std::stoi(val);
             } else if (key == "roundNotes") {  // 舊版相容
@@ -96,6 +110,13 @@ void saveSettings(const Settings& s, const std::filesystem::path& file) {
     out << "noteScale=" << s.noteScale << "\n";
     out << "judgeLevel=" << s.judgeLevel << "\n";
     out << "judgeReleases=" << (s.judgeReleases ? 1 : 0) << "\n";
+    out << "theme=" << s.theme << "\n";
+    char colors[32];
+    std::snprintf(colors, sizeof(colors), "%06X,%06X,%06X", s.customColors[0], s.customColors[1],
+                  s.customColors[2]);
+    out << "customColors=" << colors << "\n";
+    out << "laneWidth=" << s.laneWidth << "\n";
+    out << "judgeLineRow=" << s.judgeLineRow << "\n";
     out << "noteShape=" << s.noteShape << "\n";
     out << "keys=";
     for (int i = 0; i < 7; ++i) out << (i ? "," : "") << s.keys[i];

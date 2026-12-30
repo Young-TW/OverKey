@@ -82,7 +82,7 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
                     double timeMs, double prevTimeMs,
                     std::array<Clock::time_point, 7>& flash, const std::vector<int>& density,
                     double endMs, Clock::time_point now, double approachMs, int bgImgW,
-                    int bgImgH, int noteShape, float noteScale, const RoundSprites& sprites,
+                    int bgImgH, const Settings& settings, const RoundSprites& sprites,
                     PlacementDiff& placements) {
     const int cols = canvas.cols();
     const int rows = canvas.rows();
@@ -96,10 +96,10 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
         return;
     }
     const int keyCount = std::clamp(info->info.keyCount, 4, 7);
-    const int laneCells = std::clamp((cols - 4) / keyCount, 2, 12);  // 同遊玩公式
+    const int laneCells = laneCellsFor(cols, keyCount, settings);
     const int playCells = laneCells * keyCount;
     const int originCol = (cols - playCells) / 2;
-    const int judgePxY = (rows - 6) * 8;
+    const int judgePxY = judgeRowFor(rows - 3, settings) * 8;
     const double pxPerMs = judgePxY / approachMs;
 
     // 自動命中閃光（恆 Perfect）：判定線上方依判定著色、淡出的亮塊（每軌獨立）
@@ -120,7 +120,7 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
     // 以遊玩同款的暗色大字畫在軌道中央、音符下層
     const auto& notes = info->notes;
     // 圖片圓會從上緣逐步露出，要早一個半徑開始放
-    const double enterMs = (noteShape == 2) ? sprites.radiusPx() / pxPerMs : 0.0;
+    const double enterMs = (settings.noteShape == 2) ? sprites.radiusPx() / pxPerMs : 0.0;
     int combo = 0;
     for (const ManiaNote& n : notes) {
         if (n.startTime <= timeMs) ++combo;
@@ -130,7 +130,7 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
         drawBigDigits(canvas, combo, originCol + playCells / 2, judgePxY / 2, kComboDim);
 
     const NoteRenderer renderer{canvas,   sprites,   placements, originCol, laneCells,
-                                keyCount, judgePxY, noteShape,  noteScale, canvas.pxH()};
+                                keyCount, judgePxY, settings.noteShape, settings.noteScale, canvas.pxH()};
     // 音符（樣式跟隨設定的 noteShape/noteScale，與遊玩渲染相同）：已越線的視為命中不畫；
     // 長押按住時頭貼判定線。頭/尾在本幀越線 → 記閃光
     for (std::size_t i = 0; i < notes.size(); ++i) {
@@ -696,7 +696,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             }
             if (settings.noteShape == 2 && infoReady) {
                 const int kc = std::clamp(info->info.keyCount, 4, 7);
-                if (pvSprites.prepare(term, kc, std::clamp((term.cols() - 4) / kc, 2, 12)))
+                if (pvSprites.prepare(term, kc, laneCellsFor(term.cols(), kc, settings)))
                     pvPlacements.invalidate();
             }
             if (!term.ready()) {  // 終端機還沒消化完上一幀：略過繪製
@@ -708,8 +708,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             drawMapPreview(canvas, entries[selected].label, infoReady ? &*info : nullptr,
                            pvTime, pvPrevTime, pvFlash, pvDensity, pvEndMs, frameStart,
                            kBaseApproachMs / settings.scrollSpeed,
-                           (pvBgFor == selected) ? pvBgW : 0, pvBgH, settings.noteShape,
-                           settings.noteScale, pvSprites, pvPlacements);
+                           (pvBgFor == selected) ? pvBgW : 0, pvBgH, settings,
+                           pvSprites, pvPlacements);
             pvPrevTime = pvTime;
             canvas.flush(out, pvPlacements.finish());
             term.write(out);

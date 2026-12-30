@@ -252,10 +252,10 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         }
 
         // 版面（每幀依終端尺寸計算）。水平單位＝格，垂直單位＝像素(rows*8)
-        const int laneCells = std::clamp((term.cols() - 4) / keyCount, 2, 12);
+        const int laneCells = laneCellsFor(term.cols(), keyCount, settings);
         const int playCells = laneCells * keyCount;
         const int originCol = (term.cols() - playCells) / 2;
-        const int judgeRow = term.rows() - 3;
+        const int judgeRow = judgeRowFor(term.rows(), settings);
         const int judgePxY = judgeRow * 8;
         const double pxPerMs = judgePxY / approach;
 

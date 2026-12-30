@@ -52,6 +52,8 @@ and `.qua` formats.
   indicator, then **cached to `overkey-cache.txt`** (mtime/size validated) together with
   the sort state and the last selected map, so relaunching restores the menu exactly
   where you left it without recomputing.
+- **Appearance**: five lane color themes plus a custom one (`customColors=RRGGBB,RRGGBB,RRGGBB`
+  in `overkey.cfg`: outer, alternate and center lanes), lane width and judgment line height.
 - **Settings** (persisted to `overkey.cfg`): audio offset, visual offset,
   scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
 - **Play history**: the song panel shows your recent accuracy trend, and `h` opens every

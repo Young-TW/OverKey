@@ -49,6 +49,7 @@ int main(int argc, char* argv[]) {
 
     const fs::path mapsDir = (argc > 1) ? argv[1] : "maps";
     Settings settings = loadSettings(kConfigFile);
+    applyTheme(settings);
     ScoreBook scores{kScoresFile};
     MenuCache cache{kCacheFile};  // 排序狀態 + 已算好的摘要/難度（mtime/size 驗證）
     std::vector<Entry> entries = scanMaps(mapsDir, cache, scores);

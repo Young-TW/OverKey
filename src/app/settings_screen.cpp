@@ -52,7 +52,7 @@ int toStoredKey(int kittyCode) {
 
 }  // namespace
 
-void runSettings(Terminal& term, Settings& settings) {
+void runSettings(Terminal& term, Settings& settings, std::optional<int> suggestedOffset) {
     struct Item {
         const char* label;
         std::function<std::string()> value;
@@ -80,6 +80,17 @@ void runSettings(Terminal& term, Settings& settings) {
     const std::vector<Item> items = {
         {"Audio offset", [&] { return text("%+d ms", s.audioOffsetMs); },
          [&](int d) { step(s.audioOffsetMs, d * 5, -300, 300); }},
+        {"Auto audio offset",
+         [&] {
+             std::string v = s.autoOffset ? "ON" : "OFF";
+             v += suggestedOffset ? text("   recent plays suggest %+d ms", *suggestedOffset)
+                                  : "   needs 3 recent plays";
+             return v;
+         },
+         [&](int) {
+             s.autoOffset = !s.autoOffset;
+             if (s.autoOffset && suggestedOffset) s.audioOffsetMs = *suggestedOffset;
+         }},
         {"Visual offset", [&] { return text("%+d ms", s.visualOffsetMs); },
          [&](int d) { step(s.visualOffsetMs, d * 5, -300, 300); }},
         {"Scroll speed", [&] { return text("%.1fx", s.scrollSpeed); },

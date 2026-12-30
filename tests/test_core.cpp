@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 
+#include "calibration.h"
 #include "favorites.h"
 #include "frame_pacer.h"
 #include "kitty_gfx.h"
@@ -883,6 +884,28 @@ void testReplay() {
     CHECK(!Replay::load(f.parent_path() / "none.okr").has_value());
 }
 
+void testCalibration() {
+    std::printf("calibration\n");
+    auto play = [](int offset, double mean, int samples) {
+        ScoreRecord r = scoreOf(1, 90.0, "A");
+        r.audioOffsetMs = offset;
+        r.meanErrMs = mean;
+        r.errSamples = samples;
+        return r;
+    };
+    CHECK(!suggestAudioOffset({}));
+    CHECK(!suggestAudioOffset({play(0, 20, 500), play(0, 20, 500)}));
+    CHECK(!suggestAudioOffset({play(0, 20, 500), play(0, 20, 500), play(0, 20, 10)}));
+    // 不同 offset 下打的場次推得同一個值（偏晚 20ms → −20）
+    CHECK(suggestAudioOffset({play(0, 20, 500), play(-10, 10, 500), play(-20, 0, 500)}) == -20);
+    // 打壞的一場不影響結果
+    CHECK(suggestAudioOffset({play(0, 20, 500), play(0, -90, 500), play(0, 21, 500)}) == -20);
+    // 只看最近 10 場
+    std::vector<ScoreRecord> plays(20, play(0, 50, 500));
+    plays.insert(plays.end(), 10, play(0, -30, 500));
+    CHECK(suggestAudioOffset(plays) == 30);
+}
+
 void testReplayStore() {
     std::printf("replay store\n");
     const std::vector<ReplayFile> files{{"new", 30, 100}, {"old", 10, 100}, {"mid", 20, 100}};
@@ -1325,6 +1348,7 @@ int main() {
     testRatingTracker();
     testReplay();
     testReplayStore();
+    testCalibration();
     testScores();
     testStrutil();
     testPixelCanvas();

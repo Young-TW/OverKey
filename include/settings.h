@@ -12,6 +12,7 @@ struct Settings {
     static constexpr int kJudgeRowMin = 3, kJudgeRowMax = 15;
 
     int audioOffsetMs = 0;       // 加到歌曲時鐘的偏移（正值＝視判定整體延後）
+    bool autoOffset = false;     // 每場結束後依最近的打擊誤差調整 audioOffsetMs
     int visualOffsetMs = 0;      // 只移動畫面的偏移（正值＝音符提早抵達判定線，補償螢幕延遲）
     float scrollSpeed = 1.0f;    // 下落速度倍率（越大越快）
     float musicVolume = 0.7f;    // 背景音樂音量 0..1

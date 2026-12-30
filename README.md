@@ -223,6 +223,8 @@ offset. Set it under `Tab → Audio offset` so judgment lines up with the music.
 
 Set the audio offset first. If notes then still *look* early or late against the
 judgment line, adjust `Visual offset`: it moves only the picture, never judgment.
+Or turn on `Auto audio offset`: after every
+recorded play the audio offset follows the timing errors of your last 10 plays.
 Recalibrate when you change headphones or speakers.
 
 ## Architecture
@@ -238,6 +240,7 @@ include/mods.h, src/mods.cpp      mods, play rules and score groups
 include/scores.h, src/scores.cpp  play history file, bests per map / rate / rules
 include/replay.h, src/replay.cpp  input recording
 include/replay_store.h, src/replay_store.cpp  replay folder size limit
+include/calibration.h, src/calibration.cpp  audio offset from recent plays
 include/practice.h, src/practice.cpp  practice section selection
 include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
 include/stats.h, src/stats.cpp    statistics across all plays

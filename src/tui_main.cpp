@@ -12,6 +12,7 @@
 #include "app/result_screen.h"
 #include "app/settings_screen.h"
 #include "app/stats_screen.h"
+#include "calibration.h"
 #include "replay_store.h"
 #include "rl_compat.h"
 
@@ -86,7 +87,7 @@ int main(int argc, char* argv[]) {
                                        mapsDir, view, cache, favorites);
             if (choice == kMenuQuit) break;
             if (choice == kMenuSettings) {
-                runSettings(term, settings);
+                runSettings(term, settings, suggestAudioOffset(scores.all()));
                 trimReplays();
                 saveSettings(settings, kConfigFile);
                 SetSoundVolume(hit, settings.effectVolume);  // 套用新音效音量
@@ -127,9 +128,15 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             const float prevSpeed = settings.scrollSpeed;
+            const int prevOffset = settings.audioOffsetMs;
+            const std::size_t prevPlays = scores.all().size();
             playSong(term, entries[choice], settings, hit, scores, mods);
             trimReplays();
-            if (settings.scrollSpeed != prevSpeed)  // F3/F4 調過則存回
+            if (settings.autoOffset && scores.all().size() > prevPlays)
+                settings.audioOffsetMs =
+                    suggestAudioOffset(scores.all()).value_or(settings.audioOffsetMs);
+            // F3/F4 調過速度或自動校正過則存回
+            if (settings.scrollSpeed != prevSpeed || settings.audioOffsetMs != prevOffset)
                 saveSettings(settings, kConfigFile);
         }
     }  // 還原終端機

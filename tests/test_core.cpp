@@ -18,6 +18,7 @@
 #include "pp.h"
 #include "rating_tracker.h"
 #include "scores.h"
+#include "search.h"
 #include "settings.h"
 #include "strutil.h"
 #include "tui.h"
@@ -540,6 +541,34 @@ void testFavoritesAndRecent() {
     CHECK(groupName(SortKey::Recent, never, now) == "NEVER PLAYED");
 }
 
+void testSearch() {
+    std::printf("search\n");
+    const std::string label = "Camellia - GHOST [7K Another]";
+    MapMetrics m;
+    m.info = BeatmapInfo{};
+    m.info->lengthMs = 185000;
+    m.info->noteCount = 1500;
+    m.osuStar = 4.53;
+    m.quaverDiff = 21.0;
+    const ScoreRecord best = scoreOf(1000, 93.5, "A");
+    const std::int64_t now = 100 * 86400;
+    const SortRow row{&label, &m, &best, now - 3 * 86400};
+    auto hit = [&](const char* q) { return SearchQuery{q}.matches(row, 7, now); };
+    CHECK(hit("") && hit("ghost") && hit("GHOST camellia") && !hit("ghost xyz"));
+    CHECK(hit("star>4") && !hit("star>4.6") && hit("star=4") && hit("star=4.5") && !hit("star=5"));
+    CHECK(hit("qd<=21") && !hit("qd<21"));
+    CHECK(hit("keys=7") && hit("k:7") && !hit("keys<7"));
+    CHECK(hit("length>3:00") && hit("length<186") && !hit("len<3:05"));
+    CHECK(hit("notes>=1500 star<5 ghost") && !hit("notes>=1500 star<4"));
+    CHECK(hit("acc<95 grade>=B") && hit("grade=a") && !hit("grade>A"));
+    CHECK(hit("played<7") && !hit("played>7"));
+    CHECK(!hit("star>") && !hit("foo=1"));  // 不成立的條件當一般文字
+    CHECK(SearchQuery{"star>4"}.usesMetrics() && !SearchQuery{"keys=7 abc"}.usesMetrics());
+    const MapMetrics none;
+    CHECK(!SearchQuery{"star<9"}.matches(SortRow{&label, &none, nullptr, 0}, 7, now));
+    CHECK(!SearchQuery{"acc<100"}.matches(SortRow{&label, &m, nullptr, 0}, 7, now));
+}
+
 // 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
 // Quaver.API 0.0.5）對同一份音符算出。
 std::vector<ManiaNote> generatedChart(int keys, unsigned seed) {
@@ -1056,6 +1085,7 @@ int main() {
     testSongClockSync();
     testSongClockPastAudioEnd();
     testMods();
+    testSearch();
     testFavoritesAndRecent();
     testOfficialDifficulty();
     testRatingTracker();

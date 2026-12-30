@@ -33,7 +33,9 @@ and `.qua` formats.
 - **Smooth, constant-velocity scroll clock** (frame-delta driven, audio used only as a
   drift anchor — no judder from the quantized audio position).
 - **Song select** with metadata panel and **chorus preview** on hover (osu `PreviewTime`),
-  plus **live search** (press `/`, type to filter artist/title/difficulty, `Esc` clears).
+  plus **live search** (press `/`, `Esc` clears). Type words to match
+  artist/title/difficulty, and add conditions such as `star>4`, `qd<20`, `keys=7`,
+  `length<3:00`, `notes>=1000`, `acc<95`, `grade>=A` or `played<7` (days ago).
 - **Favorites**: `f` marks the selected map, `Shift+F` shows only favorites. Sort by
   *recently played* to get back to what you were working on.
 - **Key-count filter** (Quaver-style): toggle 4K/5K/6K/7K chips with the number keys

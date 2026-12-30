@@ -19,6 +19,7 @@
 #include "note_renderer.h"
 #include "pp.h"
 #include "raii.h"
+#include "search.h"
 #include "strutil.h"
 
 using tui::kKeyDown;
@@ -247,12 +248,13 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         auto rowOf = [&](int i) {
             return SortRow{&entries[i].label, &entries[i].metrics, &bests[i], lastPlayed[i]};
         };
+        const std::int64_t now = std::time(nullptr);
+        const SearchQuery search{query};
         filtered.clear();
         for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
             if (!keyFilterAllows(keyFilter, entries[i].keyCount)) continue;
             if (favoritesOnly && !favorites.contains(entries[i].hash)) continue;
-            if (query.empty() || strutil::icontains(entries[i].label, query))
-                filtered.push_back(i);
+            if (search.matches(rowOf(i), entries[i].keyCount, now)) filtered.push_back(i);
         }
         std::sort(filtered.begin(), filtered.end(), [&](int a, int b) {
             return sortRowLess(sortKey, sortAsc, rowOf(a), rowOf(b));
@@ -260,7 +262,6 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         // 重建顯示列（搜尋中不插群組標頭，維持平清單）
         rows.clear();
         std::string lastGroup;
-        const std::int64_t now = std::time(nullptr);
         for (const int idx : filtered) {
             if (query.empty()) {
                 std::string g = groupName(sortKey, rowOf(idx), now);
@@ -285,8 +286,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         selected = filtered[((pos + dir) % n + n) % n];
     };
 
-    // 背景指標計算（長度／音符／難度排序用）：獨立執行緒避免擋住試聽與摘要載入。
-    // 換排序鍵時翻動 stop 旗標讓佇列中的舊任務快速返回；已完成結果照樣可併入快取。
+    // 背景指標計算（長度／音符／難度）：獨立執行緒避免擋住試聽與摘要載入。
+    // 離開選單時翻動 stop 旗標，讓佇列中的任務快速返回。
     Loader metricLoader{true};
     auto metricStop = std::make_shared<std::atomic<bool>>(false);
     struct MetricJob {
@@ -386,9 +387,6 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (e.text() == 's' || e.text() == 'S') {  // s 換排序鍵；S（Shift+s）反轉方向
                 if (e.text() == 's') sortKey = nextSortKey(sortKey);
                 else sortAsc = !sortAsc;
-                *metricStop = true;   // 停掉舊批次；未完成的工作會快速返回
-                metricJobs.clear();
-                metricScanning = false;
                 filterDirty = true;
                 continue;
             }
@@ -437,19 +435,17 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         }
         if (filterDirty) refilter();
 
-        // 背景指標計算：排序鍵需要時把缺指標的譜面丟給獨立執行緒補算
-        if ((sortNeedsInfo(sortKey) || sortNeedsDiff(sortKey)) && !metricScanning) {
-            const bool needDiff = sortNeedsDiff(sortKey);
+        // 背景指標計算：缺摘要或難度的譜面丟給獨立執行緒補算（算完存進快取，只需一次）
+        if (!metricScanning) {
             metricStop = std::make_shared<std::atomic<bool>>(false);  // 每輪新旗標
             const auto stop = metricStop;
             for (const Entry& en : entries) {
-                const bool d = needDiff && !en.metrics.quaverDiff;
-                if (!d && en.metrics.info) continue;  // 已齊（diff 工作會連摘要一起算）
+                if (en.metrics.info && en.metrics.quaverDiff) continue;
                 const fs::path p = en.path;
-                metricJobs.push_back({p, metricLoader.submit([p, d, stop] {
+                metricJobs.push_back({p, metricLoader.submit([p, stop] {
                     if (*stop) return MapMetrics{};
                     MapMetrics m;
-                    loadMetrics(p, m, d);
+                    loadMetrics(p, m, true);
                     return m;
                 })});
             }
@@ -478,7 +474,9 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 merged = true;
             }
             if (metricJobs.empty()) metricScanning = false;
-            if (merged) filterDirty = true;
+            if (merged && (sortNeedsInfo(sortKey) || sortNeedsDiff(sortKey) ||
+                           SearchQuery{query}.usesMetrics()))
+                filterDirty = true;
         }
 
         if (selected != lastSel) {  // 換選取：重啟防抖（先不停試聽）
@@ -713,7 +711,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         canvas.clear();
         canvas.putText(2, 1, "OVERKEY  (TUI)", kGold);
         canvas.putText(2, 2,
-                       searching ? "type to filter   enter play   esc clear"
+                       searching ? "words, or star>4 qd<20 keys=7 length<3:00 notes>1000 acc<95 grade>=A "
+                                   "played<7   enter play   esc clear"
                                  : "enter play  r best  h history  p preview  f favorite  F favorites only  "
                                    "/ search  s/S sort  4-7 keys  m mods  tab settings  q quit",
                        kGray);

@@ -46,7 +46,7 @@ and `.qua` formats.
   stays on.
 - **Map preview** (Quaver-style): press `F1` or `p` in song select for a full-screen
   autoplay mini-playfield synced to the looping chorus preview (self-running loop when
-  the map has no audio), with a full-map note-density bar along the bottom — `←`/`→`
+  the map has no audio) with the current mods applied, plus a full-map note-density bar along the bottom — `←`/`→`
   scrubs ±5s, `↑`/`↓` switches maps without leaving, `F1`/`p`/`Esc` closes.
 - **Sortable / grouped song list**: press `S` to cycle sort keys — title, difficulty
   (Quaver/osu★), best grade, length, note count, recently played — and `Shift+S` to flip the direction.

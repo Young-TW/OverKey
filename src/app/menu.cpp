@@ -10,6 +10,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 
 #include "fps_meter.h"
@@ -66,7 +67,7 @@ struct BgLoad {
 // 選單詳情：摘要 + 預先算好的難度（背景執行緒產生）
 struct MenuInfo {
     BeatmapInfo info;
-    std::vector<ManiaNote> notes;  // 完整音符（F1 預覽用；摘要解析時順便載入）
+    std::vector<ManiaNote> notes;  // 套用 Mods 後的完整音符（F1 預覽用；摘要解析時順便載入）
     ScrollMap scroll;
     NotePositions positions;
     double quaverDiff = 0.0;
@@ -86,13 +87,16 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
                     double timeMs, double prevTimeMs,
                     std::array<Clock::time_point, 7>& flash, const std::vector<int>& density,
                     double endMs, Clock::time_point now, double approachMs, int bgImgW,
-                    int bgImgH, const Settings& settings, const RoundSprites& sprites,
+                    int bgImgH, const Settings& settings, const Mods& mods, const RoundSprites& sprites,
                     PlacementDiff& placements) {
     const int cols = canvas.cols();
     const int rows = canvas.rows();
     canvas.putText(2, 0, "MAP PREVIEW", kGold);
     canvas.putText(14, 0, strutil::ellipsizeDisplay(label, std::max(0, cols - 16)), kGray);
-    canvas.putText(2, 1, "f1/p/esc close   up/down map   left/right seek 5s", kGray);
+    const std::string help = "f1/p/esc close   up/down map   left/right seek 5s";
+    canvas.putText(2, 1, help, kGray);
+    if (const std::string label = mods.label(); !label.empty())
+        canvas.putText(2 + (int)help.size() + 3, 1, "MODS " + label, kGold);
 
     if (info == nullptr || info->notes.empty()) {
         const char* msg = (info == nullptr) ? "analyzing map..." : "no notes";
@@ -135,7 +139,8 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
 
     const double scrollNow = info->scroll.at(timeMs);
     const NoteRenderer renderer{canvas,   sprites,   placements, originCol, laneCells,
-                                keyCount, judgePxY, settings.noteShape, settings.noteScale, canvas.pxH()};
+                                keyCount, judgePxY, settings.noteShape, settings.noteScale,
+                                mods.hidden ? hiddenClipPx(judgePxY) : canvas.pxH()};
     // 音符（樣式跟隨設定的 noteShape/noteScale，與遊玩渲染相同）：已越線的視為命中不畫；
     // 長押按住時頭貼判定線。頭/尾在本幀越線 → 記閃光
     for (std::size_t i = 0; i < notes.size(); ++i) {
@@ -518,14 +523,14 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (!filtered.empty() && selected != infoFor && selected != infoLoadFor &&
             !infoLoad.valid() && sinceChange > 0.08) {
             infoLoadFor = selected;
-            infoLoad = loader.submit([p = entries[selected].path, group = mods.scoreGroup(),
+            infoLoad = loader.submit([p = entries[selected].path, mods, group = mods.scoreGroup(),
                                        useSv = settings.scrollVelocity] {
                 MenuInfo mi;
                 mi.info = loadBeatmapInfo(p);
                 const Beatmap bm = loadBeatmap(p);
-                mi.notes = bm.notes;  // 留給 F1 預覽用
+                mi.notes = mods.apply(bm, std::random_device{}()).notes;
                 if (useSv) mi.scroll = ScrollMap{bm};
-                mi.positions = NotePositions{bm.notes, mi.scroll};
+                mi.positions = NotePositions{mi.notes, mi.scroll};
                 const Beatmap rated = applyRules(bm, group);
                 mi.quaverDiff = quaverDifficulty(rated.notes, rated.keyCount, group.rate);
                 mi.osuStar = osuStarRating(rated.notes, rated.keyCount, group.rate);
@@ -554,11 +559,12 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 pendingPath = desired;
                 pendingLoad = loader.submit(
                     [p = desired.string(), pv = info->info.previewTimeMs,
-                     vol = settings.musicVolume] {
+                     vol = settings.musicVolume, rate = mods.rate()] {
                         PreviewLoad pl;
                         pl.music = LoadMusicStream(p.c_str());
                         if (pl.music.stream.buffer) {  // 慢速的 seek 也在背景做，避免卡主迴圈
                             SetMusicVolume(pl.music, vol);
+                            SetMusicPitch(pl.music, static_cast<float>(rate));
                             PlayMusicStream(pl.music);
                             pl.start = pv >= 0 ? pv / 1000.0 : GetMusicTimeLength(pl.music) * 0.4;
                             SeekMusicStream(pl.music, (float)pl.start);
@@ -669,14 +675,14 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 if (pvLastAudio >= 0.0 && audioPos < pvLastAudio - 500.0)
                     pvTime = audioPos;  // 試聽繞回副歌起點
                 else {
-                    pvTime += frameDtMs;  // 微幅變速貼齊；明顯失準（seek/卡頓）才硬對齊
+                    pvTime += frameDtMs * mods.rate();  // 微幅變速貼齊；明顯失準（seek/卡頓）才硬對齊
                     const double err = audioPos - pvTime;
                     pvTime = std::abs(err) > 50.0 ? audioPos
                                                   : pvTime + SongClock::slew(err, frameDtMs);
                 }
             } else {
-                pvTime += frameDtMs;
-                if (pvEndMs > 0.0 && pvTime > pvEndMs + 1500.0) pvTime = 0.0;
+                pvTime += frameDtMs * mods.rate();
+                if (pvEndMs > 0.0 && pvTime > pvEndMs + 1500.0 * mods.rate()) pvTime = 0.0;
             }
             pvLastAudio = audioPos;
 
@@ -729,7 +735,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             drawMapPreview(canvas, entries[selected].label, infoReady ? &*info : nullptr,
                            pvTime, pvPrevTime, pvFlash, pvDensity, pvEndMs, frameStart,
                            kBaseApproachMs / settings.scrollSpeed,
-                           (pvBgFor == selected) ? pvBgW : 0, pvBgH, settings,
+                           (pvBgFor == selected) ? pvBgW : 0, pvBgH, settings, mods,
                            pvSprites, pvPlacements);
             pvPrevTime = pvTime;
             canvas.flush(out, pvPlacements.finish());

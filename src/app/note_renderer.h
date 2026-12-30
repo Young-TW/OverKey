@@ -4,6 +4,9 @@
 #include "graphics.h"
 #include "ui_common.h"
 
+// Hidden mod：音符越過此高度後不畫
+constexpr int hiddenClipPx(int judgePxY) { return judgePxY * 55 / 100; }
+
 // 音符繪製（遊玩與選單預覽共用）。座標為畫布像素（每格 8 像素），y 往下遞增。
 struct NoteRenderer {
     PixelCanvas& canvas;

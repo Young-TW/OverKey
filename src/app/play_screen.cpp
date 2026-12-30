@@ -514,7 +514,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             const NoteRenderer renderer{
                 canvas,   sprites,  placements,         originCol,          laneCells,
                 keyCount, judgePxY, settings.noteShape, settings.noteScale,
-                mods.hidden ? judgePxY * 55 / 100 : canvas.pxH()};
+                mods.hidden ? hiddenClipPx(judgePxY) : canvas.pxH()};
             const double now = scroll.at(drawTimeMs);
             const double farthest = now + (judgePxY + 64) / pxPerMs;  // 畫面上緣外的位置
             for (std::size_t i = session.firstActive(); i < notes.size(); ++i) {

@@ -34,10 +34,11 @@ jobs:
       - name: Package
         run: cd build && cpack
 
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: linux
+          if-no-files-found: error
+          path: |
             build/OverKey-*-Linux.tar.gz
             build/OverKey-*-Linux.zip
             build/OverKey-*.deb
@@ -64,9 +65,41 @@ jobs:
       - name: Package
         run: cd build && cpack
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          if-no-files-found: error
+          path: |
+            build/OverKey-*-macOS.tar.gz
+            build/OverKey-*-macOS.zip
+
+  # 兩個平台都成功才發佈，不會出現缺檔的 Release
+  publish:
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 更新說明需要完整的歷史與標籤
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Notes, checksums and Homebrew formula
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          test -f "dist/OverKey-$version-macOS.tar.gz" ||
+            { echo "tag $GITHUB_REF_NAME does not match the version in CMakeLists.txt"; exit 1; }
+          tools/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          tools/homebrew-formula.sh "$version" "dist/OverKey-$version-macOS.tar.gz" \
+            "dist/OverKey-$version-Linux.tar.gz" > overkey.rb
+          (cd dist && sha256sum * > SHA256SUMS)
+          mv overkey.rb dist/
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            build/OverKey-*-macOS.tar.gz
-            build/OverKey-*-macOS.zip
+          body_path: notes.md
+          files: dist/*

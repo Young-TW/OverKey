@@ -80,7 +80,8 @@ and `.qua` formats.
 - **Practice mode** (`x`): pick a section on the density chart (the hardest part is
   preselected), set the rate and loop it, with the accuracy of the last and best loop.
 - **Replays**: every finished play is saved to `replays/` (a few KB each). Press `w` in the
-  history to watch it.
+  history to watch it, `d` to delete it. When the folder passes the *Replay storage* limit
+  (200 MB by default) the oldest ones are removed; replays of your best plays are always kept.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
   under a hash of the map file, so moving or renaming folders loses nothing. Older score
   files are converted on first launch (the original is kept as `.bak`).
@@ -202,7 +203,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Key-count filter (in menu) | `4` `5` `6` `7` |
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
-| Play history (in menu) | `h`, then `Enter` details / `w` watch replay |
+| Play history (in menu) | `h`, then `Enter` details / `w` watch replay / `d` delete replay |
 | Statistics (in menu) | `t` |
 | Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate |
 | Favorite / favorites only (in menu) | `f` / `F` |
@@ -235,6 +236,7 @@ include/search.h, src/search.cpp  search query parsing and matching
 include/mods.h, src/mods.cpp      mods, play rules and score groups
 include/scores.h, src/scores.cpp  play history file, bests per map / rate / rules
 include/replay.h, src/replay.cpp  input recording
+include/replay_store.h, src/replay_store.cpp  replay folder size limit
 include/practice.h, src/practice.cpp  practice section selection
 include/scroll.h, src/scroll.cpp  SV / BPM changes to scroll positions
 include/stats.h, src/stats.cpp    statistics across all plays

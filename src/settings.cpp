@@ -48,6 +48,8 @@ Settings loadSettings(const std::filesystem::path& file) {
                 s.judgeReleases = std::stoi(val) != 0;
             } else if (key == "scrollVelocity") {
                 s.scrollVelocity = std::stoi(val) != 0;
+            } else if (key == "replayLimitMB") {
+                s.replayLimitMB = std::max(0, std::stoi(val));
             } else if (key == "theme") {
                 s.theme = std::max(0, std::stoi(val));
             } else if (key == "customColors") {  // 十六進位 RRGGBB，逗號分隔
@@ -113,6 +115,7 @@ void saveSettings(const Settings& s, const std::filesystem::path& file) {
     out << "judgeLevel=" << s.judgeLevel << "\n";
     out << "judgeReleases=" << (s.judgeReleases ? 1 : 0) << "\n";
     out << "scrollVelocity=" << (s.scrollVelocity ? 1 : 0) << "\n";
+    out << "replayLimitMB=" << s.replayLimitMB << "\n";
     out << "theme=" << s.theme << "\n";
     char colors[32];
     std::snprintf(colors, sizeof(colors), "%06X,%06X,%06X", s.customColors[0], s.customColors[1],

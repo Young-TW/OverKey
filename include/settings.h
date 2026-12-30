@@ -21,6 +21,8 @@ struct Settings {
     bool judgeReleases = false;  // 長押尾端依放開時機判定
     bool scrollVelocity = true;  // 套用譜面的 SV / BPM 變速；false = 等速捲動
 
+    int replayLimitMB = 200;     // replays/ 的容量上限；0 = 不限
+
     // 外觀
     int theme = 0;               // 軌道配色（見 ui_common 的 themes()）；最後一項為自訂
     std::array<int, 3> customColors{0x66BFFF, 0xEBEBEB, 0xFFCB00};  // 奇數軌、偶數軌、中央軌

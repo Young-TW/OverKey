@@ -19,6 +19,7 @@
 #include "practice.h"
 #include "rating_tracker.h"
 #include "replay.h"
+#include "replay_store.h"
 #include "scores.h"
 #include "scroll.h"
 #include "search.h"
@@ -873,6 +874,47 @@ void testReplay() {
     CHECK(!Replay::load(f.parent_path() / "none.okr").has_value());
 }
 
+void testReplayStore() {
+    std::printf("replay store\n");
+    const std::vector<ReplayFile> files{{"new", 30, 100}, {"old", 10, 100}, {"mid", 20, 100}};
+    CHECK(replaysToRemove(files, {}, 300).empty());
+    CHECK((replaysToRemove(files, {}, 250) == std::vector<std::string>{"old"}));
+    CHECK((replaysToRemove(files, {"old"}, 250) == std::vector<std::string>{"mid"}));
+    CHECK((replaysToRemove(files, {"old"}, 0) == std::vector<std::string>{"mid", "new"}));
+
+    const fs::path dir = fs::temp_directory_path() / "overkey_test" / "store";
+    fs::create_directories(dir);
+    const fs::path file = dir / "scores.txt";
+    fs::remove(file);
+    ScoreBook book{file};
+    auto add = [&](const std::string& name, int score, std::int64_t at, double rate) {
+        std::ofstream(dir / name) << std::string(600000, 'x');
+        ScoreRecord r = scoreOf(score, 90.0, "A");
+        r.mapHash = "m";
+        r.path = "p";
+        r.playedAt = at;
+        r.group.rate = rate;
+        r.replay = name;
+        book.add(r);
+    };
+    add("a", 900, 1, 1.0);  // 1.0x 的最佳，雖然最舊
+    add("b", 100, 2, 1.0);
+    add("c", 200, 3, 1.0);
+    add("d", 50, 4, 1.5);   // 1.5x 的最佳
+    std::ofstream(dir / "mine.okr") << std::string(3000000, 'x');  // 不在成績簿裡
+    CHECK((book.bestReplays() == std::set<std::string>{"a", "d"}));
+    CHECK(cleanReplays(dir, book, 0) == 0);
+    CHECK(cleanReplays(dir, book, 2) == 1);
+    CHECK(!fs::exists(dir / "b") && fs::exists(dir / "c") && fs::exists(dir / "mine.okr"));
+    CHECK(!deleteReplay(dir, book, "a") && fs::exists(dir / "a"));
+    CHECK(deleteReplay(dir, book, "c") && !fs::exists(dir / "c"));
+
+    const ScoreBook reloaded{file};
+    CHECK(reloaded.all().size() == 4);
+    CHECK(reloaded.all()[0].replay == "a" && reloaded.all()[1].replay.empty());
+    CHECK(reloaded.all()[2].replay.empty() && reloaded.all()[2].score == 200);
+}
+
 // 選單搜尋用的字串工具：不分大小寫子字串比對 + UTF-8 輸入編輯
 void testStrutil() {
     std::printf("strutil\n");
@@ -1272,6 +1314,7 @@ int main() {
     testOfficialDifficulty();
     testRatingTracker();
     testReplay();
+    testReplayStore();
     testScores();
     testStrutil();
     testPixelCanvas();

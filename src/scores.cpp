@@ -201,14 +201,37 @@ void ScoreBook::saveIfMigrated() {
     save();
 }
 
-ScoreRecord ScoreBook::best(const std::string& mapHash, const ScoreGroup& group) const {
+const ScoreRecord* ScoreBook::findBest(const std::string& mapHash,
+                                       const ScoreGroup& group) const {
     const auto it = byHash_.find(mapHash);
     const ScoreRecord* top = nullptr;
     if (it != byHash_.end())
         for (const std::size_t idx : it->second)
             if (!records_[idx].failed && records_[idx].group == group && (!top || records_[idx].score > top->score))
                 top = &records_[idx];
+    return top;
+}
+
+ScoreRecord ScoreBook::best(const std::string& mapHash, const ScoreGroup& group) const {
+    const ScoreRecord* top = findBest(mapHash, group);
     return top ? *top : ScoreRecord{};
+}
+
+std::set<std::string> ScoreBook::bestReplays() const {
+    std::set<std::string> out;
+    for (const ScoreRecord& r : records_)
+        if (!r.replay.empty() && findBest(r.mapHash, r.group) == &r) out.insert(r.replay);
+    return out;
+}
+
+void ScoreBook::forgetReplays(const std::set<std::string>& names) {
+    bool changed = false;
+    for (ScoreRecord& r : records_)
+        if (names.count(r.replay) != 0) {
+            r.replay.clear();
+            changed = true;
+        }
+    if (changed) save();
 }
 
 std::vector<ScoreRecord> ScoreBook::history(const std::string& mapHash) const {

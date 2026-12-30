@@ -12,6 +12,7 @@
 #include "app/result_screen.h"
 #include "app/settings_screen.h"
 #include "app/stats_screen.h"
+#include "replay_store.h"
 #include "rl_compat.h"
 
 namespace {
@@ -78,12 +79,15 @@ int main(int argc, char* argv[]) {
         SongListView view{static_cast<SortKey>(cache.sortKey()), cache.sortAsc(), kKeyFilterAll,
                           false};
         Favorites favorites{kFavoritesFile};
+        auto trimReplays = [&] { cleanReplays(kReplayDir, scores, settings.replayLimitMB); };
+        trimReplays();
         while (true) {
             const int choice = runMenu(term, entries, selected, settings, mods, scores, importer,
                                        mapsDir, view, cache, favorites);
             if (choice == kMenuQuit) break;
             if (choice == kMenuSettings) {
                 runSettings(term, settings);
+                trimReplays();
                 saveSettings(settings, kConfigFile);
                 SetSoundVolume(hit, settings.effectVolume);  // 套用新音效音量
                 continue;
@@ -124,6 +128,7 @@ int main(int argc, char* argv[]) {
             }
             const float prevSpeed = settings.scrollSpeed;
             playSong(term, entries[choice], settings, hit, scores, mods);
+            trimReplays();
             if (settings.scrollSpeed != prevSpeed)  // F3/F4 調過則存回
                 saveSettings(settings, kConfigFile);
         }

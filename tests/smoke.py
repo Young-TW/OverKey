@@ -452,6 +452,8 @@ def test_play(game, work):
         raise AssertionError(f"expected one replay, found {replays}")
     game.press("h")
     game.see("HISTORY")
+    game.press("d")
+    game.see("always kept")
     game.press("w")
     game.see("REPLAY")
     game.see("RESULT", 20)
@@ -462,7 +464,30 @@ def test_play(game, work):
     game.quit()
 
 
-TESTS = [test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
+def test_settings(game, work):
+    game.resize(80, 24)
+    game.see("Alpha Song")
+    game.press(TAB)
+    game.see("Audio offset")
+    game.press(RIGHT)
+    game.see("+5 ms")
+    game.press(UP)  # 環狀移到最後一個鍵位，須捲動才看得到
+    game.see("4K KEYBINDS")
+    game.wait(lambda s: re.search(r"> 4 +K", s.text()), "the last key binding")
+    game.press(ENTER)
+    game.see("press...")
+    game.press("p")
+    game.press(ESC)
+    game.see("OVERKEY")
+    game.quit()
+    with open(os.path.join(work, "overkey.cfg")) as f:
+        saved = f.read()
+    for line in ("audioOffsetMs=5", "keys4=68,70,74,80", "replayLimitMB=200"):
+        if line not in saved:
+            raise AssertionError(f"{line} not saved:\n{saved}")
+
+
+TESTS = [test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
 
 
 def main():

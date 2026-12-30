@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -80,10 +81,14 @@ public:
     // 新增一場並立即寫入檔案；回傳是否刷新同範圍的最佳
     bool add(ScoreRecord r);
 
+    std::set<std::string> bestReplays() const;  // 各譜面、各範圍最佳成績的重播檔名
+    void forgetReplays(const std::set<std::string>& names);  // 重播檔已刪除；成績保留
+
     const std::vector<ScoreRecord>& all() const { return records_; }
 
 private:
     void save() const;
+    const ScoreRecord* findBest(const std::string& mapHash, const ScoreGroup& group) const;
 
     std::filesystem::path file_;
     std::vector<ScoreRecord> records_;  // 依寫入順序（舊到新）

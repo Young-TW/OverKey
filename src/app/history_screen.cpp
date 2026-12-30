@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "mods.h"
+#include "play_screen.h"
 #include "pp.h"
+#include "replay_store.h"
 #include "result_screen.h"
 #include "strutil.h"
 
@@ -61,8 +63,8 @@ void drawChart(PixelCanvas& canvas, const std::vector<ScoreRecord>& plays, int s
 
 }  // namespace
 
-bool runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores, int& selected) {
-    const std::vector<ScoreRecord> plays = scores.history(entry.hash);
+bool runHistory(Terminal& term, const Entry& entry, ScoreBook& scores, int& selected) {
+    std::vector<ScoreRecord> plays = scores.history(entry.hash);
     if (plays.empty()) return false;
     const Beatmap original = loadBeatmap(entry.path);
     struct Difficulty {
@@ -81,12 +83,34 @@ bool runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores, int
     if (selected < 0 || selected >= n) selected = n - 1;
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
+    bool confirmDelete = false;
+    std::string notice;
     while (true) {
         term.refreshSize();
         if (canvas.cols() != term.cols() || canvas.rows() != term.rows())
             canvas.resize(term.cols(), term.rows());
         for (const KeyEvent& e : term.poll()) {
             if (e.type == KeyEvent::Release) continue;
+            const bool confirmed = confirmDelete && e.code == 'd';
+            confirmDelete = false;
+            notice.clear();
+            if (e.code == 'd' && e.type == KeyEvent::Press) {
+                ScoreRecord& play = plays[selected];
+                if (play.replay.empty()) {
+                    notice = "this play has no replay";
+                } else if (scores.bestReplays().count(play.replay) != 0) {
+                    notice = "this is your best play - its replay is always kept";
+                } else if (!confirmed) {
+                    confirmDelete = true;
+                    notice = "press d again to delete this replay (the score stays)";
+                } else if (deleteReplay(kReplayDir, scores, play.replay)) {
+                    play.replay.clear();
+                    notice = "replay deleted";
+                } else {
+                    notice = "could not delete the replay";
+                }
+                continue;
+            }
             if (e.code == 27 || e.code == 'q' || e.code == 'h' || e.code == 3)
                 return false;
             if (e.code == 'w' && !plays[selected].replay.empty()) return true;
@@ -102,9 +126,10 @@ bool runHistory(Terminal& term, const Entry& entry, const ScoreBook& scores, int
         canvas.putText(2, 1, "HISTORY", kGold);
         canvas.putText(11, 1, strutil::ellipsizeDisplay(entry.label, term.cols() - 13), kWhite);
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "%d play%s   up/down select   enter details   w watch replay   esc back", n,
+        std::snprintf(buf, sizeof(buf), "%d play%s   up/down select   enter details   w watch   d delete replay   esc back", n,
                       n == 1 ? "" : "s");
-        canvas.putText(2, 2, buf, kGray);
+        if (notice.empty()) canvas.putText(2, 2, buf, kGray);
+        else canvas.putText(2, 2, notice, kGold);
 
         constexpr int kChartTop = 4;
         const int chartRows = std::clamp(term.rows() / 4, 3, 8);

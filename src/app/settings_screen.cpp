@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <thread>
+#include <vector>
 
 using tui::kKeyDown;
 using tui::kKeyLeft;
@@ -13,6 +15,8 @@ using tui::kKeyRight;
 using tui::kKeyUp;
 
 namespace {
+
+constexpr const char* kThemeLabel = "Theme";
 
 std::string keyLabel(int code) {
     if (code == 32) return "SPACE";
@@ -28,34 +32,92 @@ int toStoredKey(int kittyCode) {
 }  // namespace
 
 void runSettings(Terminal& term, Settings& settings) {
-    PixelCanvas canvas(term.cols(), term.rows());
-    std::string out;
-    // 前 11 項為數值欄位，之後每種鍵數一段（7K、6K、5K、4K）
-    constexpr int kNumNumeric = 11;
-    constexpr int kKeyCounts[] = {7, 6, 5, 4};
-    constexpr int kNumKeyCols = 4;
-    constexpr int kFieldBase[kNumKeyCols] = {kNumNumeric, kNumNumeric + 7,
-                                             kNumNumeric + 7 + 6, kNumNumeric + 7 + 6 + 5};
-    constexpr int kFields = kNumNumeric + 7 + 6 + 5 + 4;
-    int selected = 0;
-    int rebinding = -1;
-    // 欄位索引 → 對應 keybind 槽（nullptr 表非鍵位欄位）
+    struct Item {
+        const char* label;
+        std::function<std::string()> value;
+        std::function<void(int)> adjust;  // -1 / +1
+    };
+    auto text = [](const char* format, auto v) {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), format, v);
+        return std::string(buf);
+    };
+    auto step = [](auto& field, auto delta, auto lo, auto hi) {
+        field = std::clamp(field + delta, lo, hi);
+    };
+    Settings& s = settings;
+    const std::vector<Item> items = {
+        {"Audio offset", [&] { return text("%+d ms", s.audioOffsetMs); },
+         [&](int d) { step(s.audioOffsetMs, d * 5, -300, 300); }},
+        {"Visual offset", [&] { return text("%+d ms", s.visualOffsetMs); },
+         [&](int d) { step(s.visualOffsetMs, d * 5, -300, 300); }},
+        {"Scroll speed", [&] { return text("%.1fx", s.scrollSpeed); },
+         [&](int d) { step(s.scrollSpeed, d * 0.1f, 0.5f, 4.0f); }},
+        {"Music volume", [&] { return text("%d%%", (int)std::lround(s.musicVolume * 100)); },
+         [&](int d) { step(s.musicVolume, d * 0.05f, 0.0f, 1.0f); }},
+        {"Effect volume", [&] { return text("%d%%", (int)std::lround(s.effectVolume * 100)); },
+         [&](int d) { step(s.effectVolume, d * 0.05f, 0.0f, 1.0f); }},
+        {"Note height", [&] { return text("%.1fx", s.noteScale); },
+         [&](int d) { step(s.noteScale, d * 0.1f, 0.5f, 3.0f); }},
+        {"Note shape",
+         [&] {
+             const char* names[] = {"Bar", "Round", "Round (kitty*)"};
+             return std::string(names[std::clamp(s.noteShape, 0, 2)]);
+         },
+         [&](int d) { s.noteShape = (s.noteShape + d + 3) % 3; }},
+        {kThemeLabel, [&] { return std::string(themeName(s.theme)); },
+         [&](int d) {
+             s.theme = (std::min(s.theme, themeCount() - 1) + d + themeCount()) % themeCount();
+             applyTheme(s);
+         }},
+        {"Max lane width", [&] { return text("%d", s.laneWidth); },
+         [&](int d) { step(s.laneWidth, d, Settings::kLaneWidthMin, Settings::kLaneWidthMax); }},
+        {"Judgment line", [&] { return text("%d rows up", s.judgeLineRow); },
+         [&](int d) { step(s.judgeLineRow, d, Settings::kJudgeRowMin, Settings::kJudgeRowMax); }},
+        {"Map scroll changes",
+         [&] { return std::string(s.scrollVelocity ? "ON  (SV)" : "OFF (constant)"); },
+         [&](int) { s.scrollVelocity = !s.scrollVelocity; }},
+        {"Replay storage",
+         [&] { return s.replayLimitMB > 0 ? text("%d MB", s.replayLimitMB) : "no limit"; },
+         [&](int d) {
+             constexpr int kLimits[] = {10, 50, 100, 200, 500, 1000, 0};
+             constexpr int kCount = static_cast<int>(std::size(kLimits));
+             const auto it = std::find(std::begin(kLimits), std::end(kLimits), s.replayLimitMB);
+             const int at = it == std::end(kLimits) ? 3 : static_cast<int>(it - kLimits);
+             s.replayLimitMB = kLimits[std::clamp(at + d, 0, kCount - 1)];
+         }},
+    };
+    // 數值欄位之後是鍵位，每種鍵數一段
+    struct KeyColumn {
+        int keys;
+        int* slots;
+        int firstField;
+    };
+    const int itemCount = static_cast<int>(items.size());
+    const KeyColumn columns[] = {{7, s.keys.data(), itemCount},
+                                 {6, s.keys6.data(), itemCount + 7},
+                                 {5, s.keys5.data(), itemCount + 13},
+                                 {4, s.keys4.data(), itemCount + 18}};
+    const int fields = itemCount + 22;
     auto keySlot = [&](int field) -> int* {
-        for (int c = 0; c < kNumKeyCols; ++c) {
-            if (field >= kFieldBase[c] && field < kFieldBase[c] + kKeyCounts[c]) {
-                const int lane = field - kFieldBase[c];
-                switch (kKeyCounts[c]) {
-                    case 7: return &settings.keys[lane];
-                    case 6: return &settings.keys6[lane];
-                    case 5: return &settings.keys5[lane];
-                    default: return &settings.keys4[lane];
-                }
-            }
-        }
+        for (const KeyColumn& c : columns)
+            if (field >= c.firstField && field < c.firstField + c.keys)
+                return c.slots + (field - c.firstField);
         return nullptr;
     };
-    auto next = Clock::now();
+    // 欄位在內容中的列（未捲動）
+    auto rowOf = [&](int field) {
+        for (const KeyColumn& c : columns)
+            if (field >= c.firstField && field < c.firstField + c.keys)
+                return itemCount + 2 + field - c.firstField;
+        return field;
+    };
 
+    PixelCanvas canvas(term.cols(), term.rows());
+    std::string out;
+    int selected = 0;
+    int rebinding = -1;
+    auto next = Clock::now();
     while (true) {
         term.refreshSize();
         if (canvas.cols() != term.cols() || canvas.rows() != term.rows())
@@ -73,95 +135,51 @@ void runSettings(Terminal& term, Settings& settings) {
                 continue;
             }
             if (e.code == 27 || e.code == 'q' || e.code == 9) return;  // 存檔由呼叫端負責
-            if (e.code == 'j' || e.code == kKeyDown) selected = (selected + 1) % kFields;
-            if (e.code == 'k' || e.code == kKeyUp)
-                selected = (selected + kFields - 1) % kFields;
+            if (e.code == 'j' || e.code == kKeyDown) selected = (selected + 1) % fields;
+            if (e.code == 'k' || e.code == kKeyUp) selected = (selected + fields - 1) % fields;
             const int dir = (e.code == kKeyRight || e.code == 'l') ? 1
                             : (e.code == kKeyLeft || e.code == 'h') ? -1
                                                                     : 0;
-            if (selected == 0 && dir)
-                settings.audioOffsetMs = std::clamp(settings.audioOffsetMs + dir * 5, -300, 300);
-            else if (selected == 1 && dir)
-                settings.visualOffsetMs = std::clamp(settings.visualOffsetMs + dir * 5, -300, 300);
-            else if (selected == 2 && dir)
-                settings.scrollSpeed = std::clamp(settings.scrollSpeed + dir * 0.1f, 0.5f, 4.0f);
-            else if (selected == 3 && dir)
-                settings.musicVolume = std::clamp(settings.musicVolume + dir * 0.05f, 0.0f, 1.0f);
-            else if (selected == 4 && dir)
-                settings.effectVolume = std::clamp(settings.effectVolume + dir * 0.05f, 0.0f, 1.0f);
-            else if (selected == 5 && dir)
-                settings.noteScale = std::clamp(settings.noteScale + dir * 0.1f, 0.5f, 3.0f);
-            else if (selected == 6 && dir)
-                settings.noteShape = (settings.noteShape + (dir > 0 ? 1 : 2)) % 3;
-            else if (selected == 7 && dir) {
-                settings.theme = (std::min(settings.theme, themeCount() - 1) + dir + themeCount()) %
-                                 themeCount();
-                applyTheme(settings);
-            } else if (selected == 8 && dir)
-                settings.laneWidth = std::clamp(settings.laneWidth + dir, Settings::kLaneWidthMin,
-                                                Settings::kLaneWidthMax);
-            else if (selected == 9 && dir)
-                settings.judgeLineRow = std::clamp(
-                    settings.judgeLineRow + dir, Settings::kJudgeRowMin, Settings::kJudgeRowMax);
-            else if (selected == 10 && dir)
-                settings.scrollVelocity = !settings.scrollVelocity;
-            else if (selected >= kNumNumeric && (e.code == 13 || e.code == 32))
+            if (selected < itemCount) {
+                if (dir != 0) items[static_cast<std::size_t>(selected)].adjust(dir);
+            } else if (e.code == 13 || e.code == 32) {
                 rebinding = selected;
+            }
         }
+
+        // 視窗放不下時跟著選取項捲動
+        constexpr int kTop = 3;
+        const int visible = std::max(1, term.rows() - kTop - 3);
+        const int contentRows = itemCount + 9;
+        const int scroll = std::clamp(rowOf(selected) - visible / 2, 0,
+                                      std::max(0, contentRows - visible));
+        auto put = [&](int x, int row, const std::string& t, Rgb c) {
+            if (row >= scroll && row < scroll + visible) canvas.putText(x, kTop + row - scroll, t, c);
+        };
 
         canvas.clear();
         canvas.putText(2, 1, "SETTINGS", kGold);
-        char buf[64];
-        auto row = [&](int idx, const char* label, const std::string& val, int y) {
-            const bool sel = (idx == selected);
-            const Rgb lc = sel ? kWhite : kGray;
-            canvas.putText(4, y, (sel ? "> " : "  ") + std::string(label), lc);
-            canvas.putText(28, y, val, sel ? kGold : kWhite);
-        };
-        int y = 3;
-        std::snprintf(buf, sizeof(buf), "%+d ms", settings.audioOffsetMs);
-        row(0, "Audio offset", buf, y++);
-        std::snprintf(buf, sizeof(buf), "%+d ms", settings.visualOffsetMs);
-        row(1, "Visual offset", buf, y++);
-        std::snprintf(buf, sizeof(buf), "%.1fx", settings.scrollSpeed);
-        row(2, "Scroll speed", buf, y++);
-        std::snprintf(buf, sizeof(buf), "%d%%", (int)(settings.musicVolume * 100));
-        row(3, "Music volume", buf, y++);
-        std::snprintf(buf, sizeof(buf), "%d%%", (int)(settings.effectVolume * 100));
-        row(4, "Effect volume", buf, y++);
-        std::snprintf(buf, sizeof(buf), "%.1fx", settings.noteScale);
-        row(5, "Note height", buf, y++);
-        const char* shapeName[] = {"Bar", "Round", "Round (kitty*)"};
-        row(6, "Note shape", shapeName[std::clamp(settings.noteShape, 0, 2)], y++);
-        row(7, "Theme", themeName(settings.theme), y);
-        for (int c = 0; c < 7; ++c)  // 7K 配色預覽
-            canvas.fillRect(40 + c * 3, y * 8 + 1, 41 + c * 3, y * 8 + 6, laneColor(c, 7));
-        ++y;
-        std::snprintf(buf, sizeof(buf), "%d", settings.laneWidth);
-        row(8, "Max lane width", buf, y++);
-        std::snprintf(buf, sizeof(buf), "%d rows up", settings.judgeLineRow);
-        row(9, "Judgment line", buf, y++);
-        row(10, "Map scroll changes", settings.scrollVelocity ? "ON  (SV)" : "OFF (constant)", y++);
-        ++y;
-        // 鍵位區：4 個直欄（7K／6K／5K／4K），欄內由上往下為 Lane 1..N
-        auto colRow = [&](int idx, const char* label, const std::string& val, int x, int ry) {
-            const bool sel = (idx == selected);
-            canvas.putText(x, ry, (sel ? "> " : "  ") + std::string(label),
-                           sel ? kWhite : kGray);
-            canvas.putText(x + 10, ry, val, rebinding == idx ? kGold : (sel ? kGold : kWhite));
-        };
-        for (int c = 0; c < kNumKeyCols; ++c) {
-            const int kc = kKeyCounts[c];
+        for (int i = 0; i < itemCount; ++i) {
+            const Item& item = items[static_cast<std::size_t>(i)];
+            const bool sel = i == selected;
+            put(4, i, (sel ? "> " : "  ") + std::string(item.label), sel ? kWhite : kGray);
+            put(28, i, item.value(), sel ? kGold : kWhite);
+            if (item.label == kThemeLabel)  // 7K 配色預覽
+                for (int c = 0; c < 7; ++c)
+                    put(40 + c * 3, i, "\u2588\u2588", laneColor(c, 7));
+        }
+        for (int c = 0; c < static_cast<int>(std::size(columns)); ++c) {
+            const KeyColumn& column = columns[c];
             const int x = 4 + c * 18;
-            std::snprintf(buf, sizeof(buf), "%dK KEYBINDS", kc);
-            canvas.putText(x, y, buf, kGray);
-            const int* laneKeys = settings.laneKeys(kc).data();
-            for (int i = 0; i < kc; ++i) {
-                const int field = kFieldBase[c] + i;
-                std::snprintf(buf, sizeof(buf), "%d", i + 1);
-                const std::string val =
-                    (rebinding == field) ? "press..." : keyLabel(laneKeys[i]);
-                colRow(field, buf, val, x, y + 1 + i);
+            put(x, itemCount + 1, std::to_string(column.keys) + "K KEYBINDS", kGray);
+            for (int i = 0; i < column.keys; ++i) {
+                const int field = column.firstField + i;
+                const bool sel = field == selected;
+                put(x, rowOf(field), (sel ? "> " : "  ") + std::to_string(i + 1),
+                    sel ? kWhite : kGray);
+                put(x + 10, rowOf(field),
+                    rebinding == field ? "press..." : keyLabel(column.slots[i]),
+                    sel ? kGold : kWhite);
             }
         }
         canvas.putText(4, term.rows() - 2,

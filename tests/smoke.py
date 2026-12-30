@@ -423,6 +423,12 @@ def test_autoplay(game, work):
 
 def test_play(game, work):
     """實際按鍵遊玩：暫停、重試、成績與重播存檔、觀看重播。"""
+    def score():
+        return re.search(r"SCORE +(\d+)", game.screen.text()).group(1)
+
+    def status():
+        return re.search(r"\d+:\d\d / \d+:\d\d", game.screen.text()).group(0)
+
     game.see("Alpha Song")
     game.press(DOWN)
     game.wait(lambda s: "> " in s.row(6) and "Beta" in s.row(6), "Beta Song to be selected")
@@ -445,6 +451,7 @@ def test_play(game, work):
     while "RESULT" not in game.screen.text() and time.time() < deadline:
         game.press(*"sdfjkl")  # 不按空白鍵：它同時會關閉結算畫面
     game.see("RESULT")
+    played = score()
     game.press(ENTER)
     game.see("OVERKEY")
     replays = os.listdir(os.path.join(work, "replays"))
@@ -456,7 +463,22 @@ def test_play(game, work):
     game.see("always kept")
     game.press("w")
     game.see("REPLAY")
-    game.see("RESULT", 20)
+    # 播放控制：暫停後時間不動，跳轉、變速，最後結果須與原成績相同
+    game.press(SPACE)
+    game.see("PAUSED")
+    before = status()
+    time.sleep(0.5)
+    if status() != before:
+        raise AssertionError(f"time moved while paused: {before} -> {status()}")
+    game.press(RIGHT)
+    game.wait(lambda s: status() != before, "a seek to change the time")
+    game.press(LEFT, LEFT)
+    game.see("0:00 / ")
+    game.press(SPACE, UP, UP)
+    game.see("4x")
+    game.see("RESULT")
+    if score() != played:
+        raise AssertionError(f"replay scored {score()}, played {played}")
     game.press(ENTER)
     game.see("HISTORY")
     game.press(ESC)

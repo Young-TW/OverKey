@@ -80,7 +80,7 @@ and `.qua` formats.
 - **Practice mode** (`x`): pick a section on the density chart (the hardest part is
   preselected), set the rate and loop it, with the accuracy of the last and best loop.
 - **Replays**: every finished play is saved to `replays/` (a few KB each). Press `w` in the
-  history to watch it, `d` to delete it. When the folder passes the *Replay storage* limit
+  history to watch it (pause, seek and change speed; the pressed keys light up), `d` to delete it. When the folder passes the *Replay storage* limit
   (200 MB by default) the oldest ones are removed; replays of your best plays are always kept.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
   under a hash of the map file, so moving or renaming folders loses nothing. Older score
@@ -204,6 +204,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
 | Play history (in menu) | `h`, then `Enter` details / `w` watch replay / `d` delete replay |
+| Watching a replay | `Space` pause / `←` `→` 5 s / `h` `l` 30 s / `↑` `↓` speed 0.25x–4x |
 | Statistics (in menu) | `t` |
 | Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate |
 | Favorite / favorites only (in menu) | `f` / `F` |

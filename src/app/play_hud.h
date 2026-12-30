@@ -1,6 +1,7 @@
 #ifndef APP_PLAY_HUD_H
 #define APP_PLAY_HUD_H
 
+#include <array>
 #include <deque>
 
 #include "mods.h"
@@ -29,7 +30,13 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
 // 血量條：軌道左側，由下往上
 void drawHealthBar(PixelCanvas& canvas, const PlayLayout& layout, double health);
 
-void drawLaneKeys(PixelCanvas& canvas, const PlayLayout& layout, const int* laneKeys);
+// held：各軌是否按住，按住的鍵位以亮底顯示（重播用）
+void drawLaneKeys(PixelCanvas& canvas, const PlayLayout& layout, const int* laneKeys,
+                  const std::array<bool, 7>& held);
+
+// 重播的播放進度與操作說明；左上角為第 (x, y) 格
+void drawReplayStatus(PixelCanvas& canvas, int x, int y, double timeMs, double endMs,
+                      double speed, bool paused);
 
 // 疊在凍結畫面上的暫停選單；selected 為 0 Resume / 1 Retry / 2 Quit
 void drawPauseMenu(PixelCanvas& canvas, int selected);

@@ -42,6 +42,7 @@ public:
         started_ = true;
         startedThisTick_ = false;
         anchorPending_ = true;
+        lastAudioPosMs_ = -1.0;  // 往回跳時，先前的音訊位置不能再當作「仍在推進」的基準
     }
 
 private:

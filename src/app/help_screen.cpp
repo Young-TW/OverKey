@@ -58,6 +58,12 @@ constexpr Line kLines[] = {
     {"`", "retry"},
     {"3 4", "scroll speed"},
     {"space", "skip the intro"},
+    {"", ""},
+    {nullptr, "WATCHING A REPLAY"},
+    {"space", "pause"},
+    {"left/right", "seek 5 seconds"},
+    {"h l", "seek 30 seconds"},
+    {"up/down", "slower or faster"},
 };
 constexpr int kLineCount = static_cast<int>(std::size(kLines));
 

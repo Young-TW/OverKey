@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace {
@@ -90,13 +91,28 @@ void drawHealthBar(PixelCanvas& canvas, const PlayLayout& layout, double health)
     if (h > 0.0) canvas.fillRect(x, bottom - (int)std::lround(h * bottom), x, bottom, c);
 }
 
-void drawLaneKeys(PixelCanvas& canvas, const PlayLayout& layout, const int* laneKeys) {
+void drawLaneKeys(PixelCanvas& canvas, const PlayLayout& layout, const int* laneKeys,
+                  const std::array<bool, 7>& held) {
     for (int c = 0; c < layout.keyCount; ++c) {
         const std::string k =
             laneKeys[c] == 32 ? "SP" : std::string(1, (char)normKey(laneKeys[c]));
-        canvas.putText(layout.originCol + c * layout.laneCells + layout.laneCells / 2,
-                       layout.judgeRow + 1, k, kGray);
+        const int x = layout.originCol + c * layout.laneCells, y = layout.judgeRow + 1;
+        if (held[c]) canvas.fillRectBg(x, y, x + layout.laneCells - 1, y, laneColor(c, layout.keyCount));
+        canvas.putText(x + layout.laneCells / 2, y, k, held[c] ? Rgb{0, 0, 0} : kGray);
     }
+}
+
+void drawReplayStatus(PixelCanvas& canvas, int x, int y, double timeMs, double endMs,
+                      double speed, bool paused) {
+    const int now = static_cast<int>(std::max(0.0, timeMs) / 1000.0);
+    const int end = static_cast<int>(endMs / 1000.0);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%d:%02d / %d:%02d  %gx%s", now / 60, now % 60, end / 60,
+                  end % 60, speed, paused ? "  PAUSED" : "");
+    canvas.putText(x, y, buf, kWhite);
+    canvas.putText(x, y + 1, "space pause", kGray);
+    canvas.putText(x, y + 2, "\u2190 \u2192 5s  h l 30s", kGray);
+    canvas.putText(x, y + 3, "\u2191 \u2193 speed", kGray);
 }
 
 void drawPauseMenu(PixelCanvas& canvas, int selected) {

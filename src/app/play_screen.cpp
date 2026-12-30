@@ -23,6 +23,8 @@
 using tui::kKeyDown;
 using tui::kKeyF3;
 using tui::kKeyF4;
+using tui::kKeyLeft;
+using tui::kKeyRight;
 using tui::kKeyUp;
 using tui::kKittyDeleteAll;
 
@@ -81,6 +83,10 @@ public:
 private:
     bool handleKey(const KeyEvent& e);  // 回傳 false = 離開
     bool handlePauseKey(const KeyEvent& e);
+    bool handleReplayKey(const KeyEvent& e);  // 重播的播放控制；回傳是否已處理
+    void seekReplay(double targetMs);
+    void setSpeed(double speed);
+    void pause();
     void handleLane(const KeyEvent& e, double songMs);
     void tickClock(double dtMs);
     void update();
@@ -112,8 +118,10 @@ private:
     const int keyCount_;
     const int* laneKeys_;
     // 設定以實際毫秒計，換算到歌曲時間要乘上播放速度
-    const double offset_;
-    const double visualOffset_;
+    double offset_;
+    double visualOffset_;
+    double speed_ = 1.0;       // 重播的播放速度（不影響判定）
+    double clockRate_ = 1.0;   // 歌曲時間相對實際時間的速度 = 倍率 × 播放速度
 
     const PlayRules rules_;
     PlaySession session_;
@@ -134,6 +142,7 @@ private:
     double audioLatencyMs_ = 0.0;
 
     bool playing_ = true, paused_ = false, failed_ = false;
+    bool menuOpen_ = false;  // 暫停選單；重播可以只暫停而不開選單
     int pauseSel_ = 0;  // 0 Resume / 1 Retry / 2 Quit
 
     std::vector<ReplayEvent> script_;  // 重播，或 auto-play 依譜面產生
@@ -143,6 +152,7 @@ private:
     std::size_t nextAutoHit_ = 0;
     Replay recording_;  // 本局的按鍵紀錄
     double judgedUntilMs_ = -kLeadInMs;
+    std::array<bool, 7> held_{};  // 各軌目前是否按住
 
     double loopEndMs_ = 0.0;  // 練習：每輪結束的時間與各輪準度
     int loops_ = 0;
@@ -198,7 +208,8 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
         if (packHit_->valid()) hitSound_ = packHit_->get();
     }
     SetSoundVolume(hitSound_, settings.effectVolume);
-    clock_.setRate(rate_);
+    clockRate_ = rate_;
+    clock_.setRate(clockRate_);
 
     // 譜面背景圖（kitty graphics）：開場傳輸一次，每幀放置到軌道兩側
     const BeatmapInfo info = loadBeatmapInfo(entry.path);
@@ -235,6 +246,7 @@ void PlayScreen::feed(const ReplayEvent& e) {
     session_.advance(e.timeMs);
     rating_.advance(e.timeMs);
     judgedUntilMs_ = std::max(judgedUntilMs_, e.timeMs);
+    held_[static_cast<std::size_t>(e.lane)] = e.press;
     if (e.press) {
         session_.press(e.lane, e.timeMs);
         rating_.press(e.lane, e.timeMs);
@@ -252,7 +264,7 @@ void PlayScreen::jumpTo(double targetMs) {
             musicStarted_ = true;
         }
         // 提前管線延遲的量，讓落地點的節拍準時發聲
-        audioLatencyMs_ = GetAudioOutputLatencyMs() * rate_;
+        audioLatencyMs_ = GetAudioOutputLatencyMs() * clockRate_;
         SeekMusicStream(music_.get(), (float)((targetMs + audioLatencyMs_) / 1000.0));
     }
     songTimeMs_ = targetMs + offset_;
@@ -268,24 +280,81 @@ void PlayScreen::restart() {
     }
     session_ = PlaySession(map_.notes, rules_);
     errMarks_.clear();
+    held_.fill(false);
     rating_.reset();
     if (recorded_) {  // 剛打完這局已入帳，重試是新的一場
         recorded_ = false;
         prevBest_ = scores_.best(entry_.hash, mods_.scoreGroup());
     }
     clock_ = SongClock{kLeadInMs};
-    clock_.setRate(rate_);
+    clock_.setRate(clockRate_);
     musicStarted_ = false;
     songTimeMs_ = -kLeadInMs;
     playing_ = true;
     paused_ = false;
+    menuOpen_ = false;
     failed_ = false;
     if (practice_ && practice_->fromMs > kSkipLeadMs * rate_)
         jumpTo(practice_->fromMs - kSkipLeadMs * rate_);
 }
 
+// 跳到重播的任一時刻：由頭重新判定到該處，結果與一路播放完全相同
+void PlayScreen::seekReplay(double targetMs) {
+    targetMs = std::clamp(targetMs, 0.0, session_.songEndMs());
+    session_ = PlaySession(map_.notes, rules_);
+    rating_.reset();
+    held_.fill(false);
+    errMarks_.clear();
+    nextScripted_ = 0;
+    jumpTo(targetMs - offset_);
+    for (; nextScripted_ < script_.size() && script_[nextScripted_].timeMs <= songTimeMs_;
+         ++nextScripted_)
+        feed(script_[nextScripted_]);
+    session_.advance(songTimeMs_);
+    rating_.advance(songTimeMs_);
+    session_.drainEvents();  // 略過的部分不補發聲光
+    if (!musicStarted_) return;
+    if (paused_) PauseMusicStream(music_.get());
+    else ResumeMusicStream(music_.get());  // 音樂可能已播完
+}
+
+void PlayScreen::setSpeed(double speed) {
+    speed_ = speed;
+    clockRate_ = rate_ * speed_;
+    clock_.setRate(clockRate_);
+    clock_.reanchor();
+    offset_ = settings_.audioOffsetMs * clockRate_;
+    visualOffset_ = settings_.visualOffsetMs * clockRate_;
+    if (music_.valid()) SetMusicPitch(music_.get(), static_cast<float>(clockRate_));
+}
+
+void PlayScreen::pause() {
+    paused_ = true;
+    if (musicStarted_) PauseMusicStream(music_.get());
+}
+
+bool PlayScreen::handleReplayKey(const KeyEvent& e) {
+    if (e.type == KeyEvent::Release || menuOpen_ || !playing_) return false;
+    switch (e.code) {
+        case 32:
+            if (e.type != KeyEvent::Press) break;
+            if (paused_) resume();
+            else pause();
+            break;
+        case kKeyLeft: seekReplay(songTimeMs_ - 5000.0); break;
+        case kKeyRight: seekReplay(songTimeMs_ + 5000.0); break;
+        case 'h': seekReplay(songTimeMs_ - 30000.0); break;
+        case 'l': seekReplay(songTimeMs_ + 30000.0); break;
+        case kKeyUp: setSpeed(std::min(4.0, speed_ * 2.0)); break;
+        case kKeyDown: setSpeed(std::max(0.25, speed_ / 2.0)); break;
+        default: return false;
+    }
+    return true;
+}
+
 void PlayScreen::resume() {
     paused_ = false;
+    menuOpen_ = false;
     if (musicStarted_) ResumeMusicStream(music_.get());
     clock_.reanchor();
 }
@@ -323,7 +392,7 @@ bool PlayScreen::handleKey(const KeyEvent& e) {
     // 按下那一刻的歌曲時間，而非處理它的這一幀
     const double eventMs =
         songTimeMs_ +
-        std::chrono::duration<double, std::milli>(e.at - frameStart_).count() * rate_;
+        std::chrono::duration<double, std::milli>(e.at - frameStart_).count() * clockRate_;
     const bool press = (e.type == KeyEvent::Press);
     if (press && e.code == 3) return false;  // Ctrl-C 強制回選單
     if (press && (e.code == '`' || e.code == '~')) {  // 快速重試（任何狀態）
@@ -336,13 +405,14 @@ bool PlayScreen::handleKey(const KeyEvent& e) {
             std::clamp(settings_.scrollSpeed + (faster ? 0.1f : -0.1f), 0.5f, 4.0f);
         return true;
     }
-    if (paused_) return !press || handlePauseKey(e);
+    if (replay_ && handleReplayKey(e)) return true;
+    if (menuOpen_) return !press || handlePauseKey(e);
     if (!playing_)  // 結算畫面 → 回選單
         return !(press && (e.code == 13 || e.code == 32 || e.code == 27));
     if (press && e.code == 27) {  // 開啟暫停選單
-        paused_ = true;
+        menuOpen_ = true;
         pauseSel_ = 0;
-        if (musicStarted_) PauseMusicStream(music_.get());
+        pause();
         return true;
     }
     if (press && e.code == 32 && canSkipIntro()) {
@@ -354,7 +424,7 @@ bool PlayScreen::handleKey(const KeyEvent& e) {
 }
 
 void PlayScreen::tickClock(double dtMs) {
-    audioLatencyMs_ = GetAudioOutputLatencyMs() * rate_;  // 每幀重取（裝置可能切換）
+    audioLatencyMs_ = GetAudioOutputLatencyMs() * clockRate_;  // 每幀重取（裝置可能切換）
     const double audioPos =
         musicStarted_ ? GetMusicAudibleMs(music_.get(), frameStart_).value_or(-1.0) : -1.0;
     clock_.tick(dtMs, audioPos);
@@ -458,10 +528,10 @@ void PlayScreen::render(const PlayLayout& layout) {
     placeBackground(placements_, term_.cols(), term_.rows(), layout.originCol, layout.playCells,
                     bgW_, bgH_);
     if (playing_) {
-        sprites_.setBelowText(paused_);  // 暫停選單須在音符之上
+        sprites_.setBelowText(menuOpen_);  // 暫停選單須在音符之上
         drawField(layout);
         drawHud(layout);
-        if (paused_) drawPauseMenu(canvas_, pauseSel_);
+        if (menuOpen_) drawPauseMenu(canvas_, pauseSel_);
     } else {
         drawResult();
     }
@@ -520,10 +590,10 @@ void PlayScreen::drawNotes(const PlayLayout& l) {
 void PlayScreen::drawHud(const PlayLayout& l) {
     const int center = l.originCol + l.playCells / 2;
     // 暫停選單佔用軌道中央，暫停時不畫中央的提示文字
-    if (!paused_ && songTimeMs_ < 0.0)  // 倒數
+    if (!menuOpen_ && songTimeMs_ < 0.0)  // 倒數
         canvas_.putText(center - 1, term_.rows() / 2,
                         std::to_string((int)std::ceil(-songTimeMs_ / 1000.0)), kWhite);
-    if (!paused_ && canSkipIntro())
+    if (!menuOpen_ && !replay_ && canSkipIntro())
         canvas_.putText(center - 8, l.judgeRow - 3, "SPACE: skip intro", kGray);
 
     char buf[64];
@@ -555,12 +625,15 @@ void PlayScreen::drawHud(const PlayLayout& l) {
             canvas_.putText(1, 10, buf, kWhite);
         }
     }
-    if (!paused_ && session_.lastJudgment() != Judgment::None) {
+    if (!menuOpen_ && session_.lastJudgment() != Judgment::None) {
         const std::string text = judgeName(session_.lastJudgment());
         canvas_.putText(center - (int)text.size() / 2, l.judgeRow - 2, text,
                         judgeRgb(session_.lastJudgment()));
     }
-    drawLaneKeys(canvas_, l, laneKeys_);
+    if (replay_)
+        drawReplayStatus(canvas_, 1, 10, songTimeMs_, session_.songEndMs(), speed_,
+                         paused_ && !menuOpen_);
+    drawLaneKeys(canvas_, l, laneKeys_, scripted_ ? held_ : std::array<bool, 7>{});
     drawErrorMeter(canvas_, errMarks_, frameStart_, l, rules_.windowScale);
     if (mods_.failing) drawHealthBar(canvas_, l, session_.health());
 }

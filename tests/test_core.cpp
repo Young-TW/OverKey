@@ -363,6 +363,15 @@ void testSongClockSync() {
 
 // 播完音樂後音訊位置不可信（繞回 0 / 凍結檔尾），時鐘不能被釘住——
 // 這是「譜面播完卡在遊戲畫面進不了結算」的回歸測試。
+void testSongClockSeekBack() {
+    std::printf("song clock seek back\n");
+    SongClock clock{0.0};
+    for (int i = 0; i <= 5000; i += 10) clock.tick(10.0, i);
+    clock.seek(1000.0);
+    for (int i = 0; i < 100; ++i) clock.tick(10.0, 1040.0 + i * 10.0);  // 音訊落點晚 30ms
+    CHECK(std::abs(clock.timeMs() - 2030.0) < 1.0);
+}
+
 void testSongClockPastAudioEnd() {
     std::printf("song clock past audio end\n");
 
@@ -1304,6 +1313,7 @@ int main() {
     testReleaseJudgment();
     testSongClock();
     testSongClockSync();
+    testSongClockSeekBack();
     testSongClockPastAudioEnd();
     testMods();
     testPractice();

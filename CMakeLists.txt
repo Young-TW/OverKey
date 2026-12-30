@@ -93,10 +93,14 @@ target_include_directories(overkey_tui_compat
     PRIVATE ${miniaudio_SOURCE_DIR} ${stb_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(overkey_tui_compat PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+if(APPLE)  # 讀取每塊音訊的實際播出時刻與裝置延遲
+    target_link_libraries(overkey_tui_compat PRIVATE "-framework AudioToolbox" "-framework CoreAudio")
+endif()
 
 add_executable(overkey-tui
     src/tui_main.cpp
     src/tui.cpp
+    src/kitty_gfx.cpp
     src/frame_pacer.cpp
 )
 # OVERKEY_HEADLESS：讓 raii.h 改用 rl_compat.h 而非 raylib。
@@ -110,7 +114,7 @@ install(FILES README.md DESTINATION share/doc/OverKey)
 # 測試：只編 core 原始碼，headless 可跑
 enable_testing()
 # test_core 加 src/tui.cpp：PixelCanvas（UTF-8 排版/背景色）的 headless 單元測試
-add_executable(test_core tests/test_core.cpp src/map.cpp src/play.cpp src/scores.cpp src/pp.cpp src/library.cpp src/metric_cache.cpp src/tui.cpp src/frame_pacer.cpp)
+add_executable(test_core tests/test_core.cpp src/map.cpp src/play.cpp src/scores.cpp src/pp.cpp src/library.cpp src/metric_cache.cpp src/tui.cpp src/kitty_gfx.cpp src/frame_pacer.cpp)
 target_include_directories(test_core PRIVATE ./include)
 target_link_libraries(test_core PRIVATE Threads::Threads)
 add_test(NAME core COMMAND test_core)

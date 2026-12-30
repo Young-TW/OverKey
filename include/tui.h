@@ -1,6 +1,7 @@
 #ifndef TUI_H
 #define TUI_H
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -30,6 +31,7 @@ inline constexpr int kKeyF4 = -14;
 struct KeyEvent {
     int code;  // Kitty keycode（字母為小寫 unicode；Esc=27、Enter=13、Space=32；方向鍵見上）
     enum Type { Press = 1, Repeat = 2, Release = 3 } type;
+    std::chrono::steady_clock::time_point at{};  // 位元組抵達的時刻（判定用，與幀無關）
 };
 
 // 終端機 RAII：raw mode、替代螢幕、隱藏游標、啟用 Kitty keyboard protocol。
@@ -43,7 +45,7 @@ public:
 
     static bool isTTY();
 
-    std::vector<KeyEvent> poll();  // 讀取並解析目前可得的輸入
+    std::vector<KeyEvent> poll();  // 取出並解析至今收到的輸入
     void write(const std::string& s);  // 排入背景 writer，立即返回（不阻塞主迴圈）
     // 先前的輸出是否都已交給終端機。畫新幀前先檢查，否則終端機跟不上時
     // 舊幀會無限堆積，畫面越來越落後輸入與音樂。
@@ -51,15 +53,30 @@ public:
 
     int rows() const { return rows_; }
     int cols() const { return cols_; }
+    int cellW() const { return cellW_; }  // 一格的裝置像素尺寸（圖片定位用）
+    int cellH() const { return cellH_; }
     void refreshSize();
 
 private:
     void writerLoop();  // 背景輸出執行緒：把佇列寫到終端機
+    void readerLoop();  // 背景輸入執行緒：按鍵一到就記下時刻，不必等下一幀
+    void parseInput(std::vector<KeyEvent>& events);  // 解析 buf_ 中已完整的序列
 
     termios orig_{};
     bool ok_ = false;
     std::string buf_;  // 跨幀保留未解析完的位元組
     int rows_ = 24, cols_ = 80;
+    int cellW_ = 8, cellH_ = 16;  // 終端機未回報像素尺寸時的假設值
+
+    struct InputChunk {
+        std::string bytes;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::thread reader_;
+    std::mutex inMtx_;
+    std::vector<InputChunk> inq_;
+    std::vector<InputChunk> inTaken_;  // poll() 重用的緩衝
+    int wakePipe_[2] = {-1, -1};       // 結束時喚醒 reader
 
     std::thread writer_;
     std::mutex mtx_;

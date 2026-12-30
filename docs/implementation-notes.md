@@ -5,14 +5,18 @@ took real debugging, kept here so they aren't rediscovered.
 
 ## Smooth scrolling
 
-- **Don't drive the note clock from `GetMusicTimePlayed()`.** The audio position
-  only advances in ~75 ms buffer chunks, so notes visibly stutter even at high
-  FPS. Advance song time by **frame delta** each frame and use the audio
-  position only as a correction anchor.
-- **Don't nudge toward the audio position every frame.** Pulling the clock 5 %
-  toward the (quantized) audio position each frame produced a ~13 Hz speed
-  wobble. `SongClock` runs at **constant velocity** and only hard-resyncs when
-  drift exceeds 100 ms. Constant velocity = stable perceived speed.
+- **Never read the play cursor as "now".** It jumps once per audio block, and the
+  engine pre-mixes in fixed 240-frame chunks, so it also runs ahead of what was
+  output by a varying amount (±3 ms measured, 1.4 ms rms).
+- **Use stamped blocks instead.** After each block the audio thread records "song
+  position ↔ time it leaves the speaker"; `GetMusicAudibleMs(music, t)`
+  extrapolates to any `t` (0.006 ms rms). It returns nothing right after
+  play/seek/resume, when stopped, or if the device stalls.
+- **`SongClock` advances by frame delta and slews toward that position** (500 ms
+  time constant, at most 1 % speed change). It used to ignore any error under
+  100 ms, so start-up error and sound-card drift stayed for the whole song.
+  Slewing toward the *raw cursor* is what caused the old ~13 Hz wobble; it is only
+  safe on the continuous position. Start, seek and resume align directly.
 
 ## TUI rendering & smoothness
 
@@ -40,7 +44,7 @@ took real debugging, kept here so they aren't rediscovered.
   are sent, and kitty placements are re-sent only when they change
   (`PlacementDiff`), inside the same synchronized update as the text. Call
   `PlacementDiff::invalidate()` after retransmitting an image: that drops its
-  placements even though the placement string is identical.
+  placements even though the placement strings are identical.
 - **Scan only live notes:** `PlaySession` sorts by start time and exposes
   `firstActive()`, so per-frame loops cost the visible notes, not the whole map.
 - Measured on an M1, 9.4k-note map, 170x50 pty, before → after. Frame loop
@@ -142,21 +146,37 @@ osu!/Quaver feel accurate untouched.
   75 ms). The engine now requests `periodSizeInFrames=240` (5 ms, the
   osu!/Quaver BASS 5–10 ms class). Safe here because every clip is pre-decoded
   PCM, so the audio callback load is trivial.
-- **Cause 2 — submission ≠ audible:** the song cursor
-  (`ma_sound_get_cursor_in_seconds`) is the *mixer* position; the speakers lag
-  it by the whole pipeline (ring queue + PA server buffer + driver). Judging
-  against the raw cursor = music systematically late. Fix: estimate the
-  pipeline latency at runtime (`GetAudioOutputLatencyMs`, smoothed), **start
-  and seek the music early by that much**, and subtract it from the drift
-  anchor — the audible beat then lands on the judgment line with offset 0.
-  - `pa_stream_get_latency` would be the perfect measurement but miniaudio
-    doesn't load it and PA stream calls need the mainloop thread context; we
-    compose the estimate from the device internals + the actual `tlength`
-    read back from the running stream + one period of driver margin. Residual
-    error (±~10 ms on PipeWire) is absorbed by the result-screen calibration.
-  - The pulse struct types (`ma_pa_buffer_attr` etc.) live in miniaudio's
-    implementation region; declaration-only TUs must duplicate the small ABI
-    structs locally.
+- **Cause 2 — submission ≠ audible:** the speakers lag the mixer by the whole
+  pipeline. Judging against the raw cursor = music systematically late.
+  - **macOS:** an AudioUnit render notification gives the exact host time each
+    block reaches the hardware; device + stream latency are added on top. Both are
+    refreshed when the output device changes (e.g. Bluetooth).
+  - **Elsewhere:** estimated from the device internals plus PulseAudio's actual
+    `tlength`. Residual error is absorbed by the result-screen calibration.
+  - The pulse struct types live in miniaudio's implementation region, so
+    `rl_compat.cpp` duplicates the small ABI structs.
+- **Keys are timed on arrival.** A reader thread stamps input bytes
+  (`KeyEvent::at`); judgment uses the song time at that instant, not at the frame
+  that processed it (mean error 1.23 → 0.05 ms). The clock ticks *before* input.
+- **Two offsets:** audio offset moves judgment and picture together; visual offset
+  moves only the picture, for display lag. Both are real milliseconds and are
+  scaled by the rate mod.
+- **Auto-play hit sounds are sent early** by the output latency so they land on the
+  music. That makes auto-play a by-ear check of chart vs. music timing.
+
+## Kitty image notes (Round, shape 2)
+
+- **Never emit a row below 1.** Notes entering from the top produced
+  `\e[-2;5H`. The terminal ignores that, so the image was drawn wherever the
+  cursor happened to be: a note flashing in the wrong place, in another lane's
+  colour. `placeCircle` crops the source image at the screen edges instead.
+- **Move by re-placing the same image + placement id**, which replaces it without
+  flicker. `PlacementDiff` deletes only what disappeared; clearing everything each
+  frame flickered.
+- **Position in pixels** with the `Y` cell offset. Whole-cell steps never lined up
+  with the 1/8-cell long-note body.
+- **Generate sprites at the exact pixel size and fill transparent pixels with the
+  note colour.** Scaled, transparent-black pixels bleed a dark fringe.
 
 ## Music stop/retry quirk
 

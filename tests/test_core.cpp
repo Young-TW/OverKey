@@ -1,5 +1,6 @@
 // 前端無關 core 的單元測試：map 解析、PlaySession 判定/計分、SongClock。
 // 不依賴 raylib 視窗/音訊，可 headless 執行。極簡 assert 框架。
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include <string>
 
 #include "frame_pacer.h"
+#include "kitty_gfx.h"
 #include "library.h"
 #include "map.h"
 #include "metric_cache.h"
@@ -249,6 +251,30 @@ void testSongClock() {
     const double t1 = c.timeMs();
     c.tick(16.0, t1 + 50.0);                // 音訊只快 50ms
     CHECK(c.timeMs() < t1 + 20.0);          // 仍約 +16ms，沒跳到 +50
+}
+
+// 起播直接對齊；之後的小誤差與時脈漂移以微幅變速收斂，不跳階
+void testSongClockSync() {
+    std::printf("song clock sync\n");
+    SongClock c(0.0);
+    c.tick(0.0, -1.0);
+    c.tick(2.0, 8.0);  // 首個音訊位置：直接對齊
+    CHECK(c.timeMs() == 8.0);
+
+    double audio = 48.0;  // 突然偏差 40ms
+    double maxStep = 0.0;
+    for (int i = 0; i < 5000; ++i) {
+        audio += 2.0 * 1.0001;  // 音效卡時脈快 100ppm
+        const double before = c.timeMs();
+        c.tick(2.0, audio);
+        maxStep = std::max(maxStep, std::abs(c.timeMs() - before - 2.0));
+    }
+    CHECK(maxStep <= 0.0201);                      // 變速不超過 1%
+    CHECK(std::abs(c.timeMs() - audio) < 0.1);     // 收斂且不隨漂移累積
+
+    c.reanchor();  // 恢復播放：再次直接對齊
+    c.tick(2.0, audio + 30.0);
+    CHECK(c.timeMs() == audio + 30.0);
 }
 
 // 播完音樂後音訊位置不可信（繞回 0 / 凍結檔尾），時鐘不能被釘住——
@@ -500,6 +526,46 @@ void testPixelCanvas() {
     }
 }
 
+void testKittyGfx() {
+    std::printf("kitty graphics\n");
+    using namespace tui;
+    // 直徑 40、格高 20、24 列：從上緣進場到離開下緣，座標恆有效且不超出畫面
+    for (int y = -60; y <= 24 * 20 + 60; ++y) {
+        const std::string s = placeCircle(1, 7, 3, y, 40, 20, 24);
+        const bool visible = y + 20 > 0 && y - 20 < 24 * 20;
+        CHECK(s.empty() == !visible);
+        if (!visible) continue;
+        int row = 0, col = 0, i = 0, p = 0, sx = 0, sy = 0, w = 0, h = 0, off = 0;
+        CHECK(std::sscanf(s.c_str(), "\x1b[%d;%dH\x1b_Ga=p,i=%d,p=%d,x=%d,y=%d,w=%d,h=%d,Y=%d",
+                          &row, &col, &i, &p, &sx, &sy, &w, &h, &off) == 9);
+        CHECK(row >= 1 && row <= 24 && col == 4 && off >= 0 && off < 20);
+        CHECK(h >= 1 && sy >= 0 && sy + h <= 40);
+        const int top = (row - 1) * 20 + off;
+        CHECK(top + h <= 24 * 20);
+        CHECK(top - sy == y - 20);  // 裁切後圓心仍在原處
+    }
+
+    const auto px = circlePixels(16, Rgb{102, 191, 255});
+    bool sameColor = true;
+    for (std::size_t k = 0; k < px.size(); k += 4)
+        sameColor = sameColor && px[k] == 102 && px[k + 1] == 191 && px[k + 2] == 255;
+    CHECK(sameColor);                                    // 透明處也同色，不會混出黑邊
+    CHECK(px[3] == 0 && px[(8 * 16 + 8) * 4 + 3] == 255);  // 角落透明、中心不透明
+
+    PlacementDiff d;
+    d.add(1, 1, "A");
+    d.add(2, 5, "B");
+    CHECK(d.finish() == "AB");
+    d.add(2, 5, "B");
+    d.add(1, 1, "A2");
+    CHECK(d.finish() == "A2");  // 沒變的不送、移動的直接取代
+    d.add(2, 5, "B");
+    CHECK(d.finish() == "\x1b_Ga=d,d=i,i=1,p=1,q=2\x1b\\");  // 只刪消失的
+    d.invalidate();
+    d.add(2, 5, "B");
+    CHECK(d.finish() == std::string(kKittyClearPlacements) + "B");
+}
+
 void testFramePacer() {
     std::printf("frame pacer\n");
     using namespace std::chrono_literals;
@@ -710,11 +776,13 @@ int main() {
     testScoringAndMiss();
     testLongNote();
     testSongClock();
+    testSongClockSync();
     testSongClockPastAudioEnd();
     testLiveRatings();
     testScores();
     testStrutil();
     testPixelCanvas();
+    testKittyGfx();
     testFramePacer();
     testActiveWindow();
     testLibrary();

@@ -7,6 +7,7 @@
 #include "rl_compat.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -14,6 +15,12 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
+#include <mach/mach_time.h>
+#endif
 
 #include "miniaudio.h"
 #include "stb_image.h"
@@ -28,7 +35,7 @@ namespace {
 
 ma_engine g_engine;
 bool g_engineReady = false;
-double g_outputLatencyMs = 30.0;  // 「提交→發聲」延遲的平滑估計；InitAudioDevice 後以實測收斂
+std::atomic<double> g_outputLatencyMs{30.0};  // 「觸發→發聲」延遲；音訊執行緒每個 block 更新
 
 // PulseAudio ABI 最小複寫（miniaudio 的 pulse 具體型別僅存在於其實作區，
 // 公開標頭的 device/context 裡只有 ma_proc/ma_ptr 欄位，故依官方 ABI 自行定義）
@@ -58,10 +65,9 @@ unsigned bytesPerFrameFromPulse(int format, unsigned channels) {
 // + 一個 period 的驅動／硬體排程餘量。pa_stream_get_latency（官方全段估計）
 // 未被 miniaudio 載入、且需要 mainloop 執行緒語境，無法借用 —— 殘差靠
 // 結算畫面的 mean error 校準吸收。
-double measureOutputLatencyMs() {
-    if (!g_engineReady) return g_outputLatencyMs;
-    ma_device* d = ma_engine_get_device(&g_engine);
-    if (d->sampleRate == 0) return g_outputLatencyMs;
+// 僅在沒有平台時間戳可用時採用。
+double estimatePipelineMs(ma_device* d) {
+    if (d->sampleRate == 0) return 30.0;
     double ms = (double)d->playback.internalPeriodSizeInFrames * d->playback.internalPeriods /
                 d->sampleRate * 1000.0;  // 內部 ring 隊列（引擎混音點 → 裝置寫入點）
     double tail = (double)d->playback.internalPeriodSizeInFrames / d->sampleRate * 1000.0;
@@ -97,7 +103,160 @@ struct Clip {
     ma_sound sound{};
     bool bufferOk = false;
     bool soundOk = false;
+    float pitch = 1.0f;
 };
+
+// ---- 音訊時間軸 ----
+// 音訊執行緒每混完一個 block，就記下「歌曲位置 ↔ 該位置從喇叭發出的時刻」；主執行緒
+// 據此外插任意時刻的位置，不受 block 大小與回呼抖動影響。
+using SteadyClock = std::chrono::steady_clock;
+
+struct AudibleStamp {
+    double posMs = 0.0;
+    SteadyClock::time_point at{};
+    double rate = 1.0;
+    bool valid = false;
+};
+
+std::atomic_flag g_trackLock = ATOMIC_FLAG_INIT;  // 保護以下三項；音訊執行緒只 try，不等待
+Clip* g_tracked = nullptr;
+AudibleStamp g_stamp;
+int g_skipBlocks = 0;  // 操作可能落在混音途中，那個 block 的對應關係不可信
+
+struct TrackGuard {
+    TrackGuard() {
+        while (g_trackLock.test_and_set(std::memory_order_acquire)) {
+        }
+    }
+    ~TrackGuard() { g_trackLock.clear(std::memory_order_release); }
+};
+
+void track(Clip* c) {
+    TrackGuard lk;
+    g_tracked = c;
+    g_stamp.valid = false;
+    g_skipBlocks = 1;
+}
+
+void untrack(Clip* c) {
+    TrackGuard lk;
+    if (g_tracked != c) return;
+    g_tracked = nullptr;
+    g_stamp.valid = false;
+}
+
+SteadyClock::duration msDuration(double ms) {
+    return std::chrono::duration_cast<SteadyClock::duration>(
+        std::chrono::duration<double, std::milli>(ms));
+}
+
+#if defined(__APPLE__)
+std::atomic<double> g_hwLatencyMs{0.0};  // 裝置＋串流延遲（block 播出時刻之後的部分）
+// 以下兩項只在音訊執行緒使用
+SteadyClock::time_point g_blockAt{};  // 目前 block 首個 sample 送達硬體的時刻
+ma_uint64 g_blockFrames = 0;          // 目前 block 已混出的 frames
+
+OSStatus onRender(void*, AudioUnitRenderActionFlags* flags, const AudioTimeStamp* ts, UInt32,
+                  UInt32, AudioBufferList*) {
+    if (!(*flags & kAudioUnitRenderAction_PreRender)) return noErr;
+    g_blockFrames = 0;
+    if (!(ts->mFlags & kAudioTimeStampHostTimeValid)) {
+        g_blockAt = {};
+        return noErr;
+    }
+    const uint64_t now = mach_absolute_time();
+    const auto steady = SteadyClock::now();
+    const bool ahead = ts->mHostTime >= now;
+    const auto ns = std::chrono::nanoseconds(
+        AudioConvertHostTimeToNanos(ahead ? ts->mHostTime - now : now - ts->mHostTime));
+    g_blockAt = ahead ? steady + ns : steady - ns;
+    return noErr;
+}
+
+double queryHwLatencyMs(AudioObjectID dev, double sampleRate) {
+    auto u32 = [](AudioObjectID obj, AudioObjectPropertySelector sel,
+                  AudioObjectPropertyScope scope) -> double {
+        UInt32 v = 0, size = sizeof(v);
+        const AudioObjectPropertyAddress a{sel, scope, 0};
+        return AudioObjectGetPropertyData(obj, &a, 0, nullptr, &size, &v) == noErr ? v : 0;
+    };
+    double frames = u32(dev, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput);
+    AudioObjectID streams[8];
+    UInt32 size = sizeof(streams);
+    const AudioObjectPropertyAddress a{kAudioDevicePropertyStreams,
+                                       kAudioObjectPropertyScopeOutput, 0};
+    if (AudioObjectGetPropertyData(dev, &a, 0, nullptr, &size, streams) == noErr &&
+        size >= sizeof(AudioObjectID))
+        frames += u32(streams[0], kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+    return sampleRate > 0 ? frames / sampleRate * 1000.0 : 0.0;
+}
+#endif
+
+// 裝置啟動或切換輸出（如接上藍牙耳機）後，重新掛上時間戳並查詢硬體延遲
+void onDeviceNotification(const ma_device_notification* n) {
+#if defined(__APPLE__)
+    if (n->type != ma_device_notification_type_started &&
+        n->type != ma_device_notification_type_rerouted)
+        return;
+    ma_device* d = n->pDevice;
+    if (d->pContext->backend != ma_backend_coreaudio) return;
+    const auto unit = static_cast<AudioUnit>(d->coreaudio.audioUnitPlayback);
+    if (unit == nullptr) return;
+    AudioUnitRemoveRenderNotify(unit, onRender, nullptr);  // 避免重複掛載
+    AudioUnitAddRenderNotify(unit, onRender, nullptr);
+    g_hwLatencyMs = queryHwLatencyMs(d->coreaudio.deviceObjectIDPlayback,
+                                     d->playback.internalSampleRate);
+#else
+    (void)n;
+#endif
+}
+
+// 引擎每混完一段輸出後於音訊執行緒呼叫
+void onEngineProcess(void*, float*, ma_uint64 frames) {
+    const auto now = SteadyClock::now();
+    ma_device* d = ma_engine_get_device(&g_engine);
+    const double sr = ma_engine_get_sample_rate(&g_engine);
+    if (d == nullptr || sr <= 0.0) return;
+    const double blockMs = frames / sr * 1000.0;
+
+    SteadyClock::time_point endAt;  // 本段最後一個 sample 發聲的時刻
+    bool stamped = false;
+#if defined(__APPLE__)
+    if (g_blockAt != SteadyClock::time_point{}) {
+        g_blockFrames += frames;
+        endAt = g_blockAt + msDuration(g_blockFrames / sr * 1000.0 + g_hwLatencyMs);
+        stamped = true;
+    }
+#endif
+    if (!stamped) endAt = now + msDuration(estimatePipelineMs(d));
+
+    // 觸發點平均落在 block 中間，還要等半個 block 才輪到混音
+    const double lat =
+        std::chrono::duration<double, std::milli>(endAt - now).count() - blockMs * 0.5;
+    const double prev = g_outputLatencyMs;
+    g_outputLatencyMs = std::abs(lat - prev) > 20.0 ? lat : prev + (lat - prev) * 0.05;
+
+    if (g_trackLock.test_and_set(std::memory_order_acquire)) return;
+    if (g_tracked != nullptr) {
+        if (g_skipBlocks > 0) {
+            --g_skipBlocks;
+        } else if (Clip* c = g_tracked; ma_sound_is_playing(&c->sound)) {
+            ma_uint64 cursor = 0;
+            ma_sound_get_cursor_in_pcm_frames(&c->sound, &cursor);
+            // 引擎以固定大小預混，游標會超前已輸出的部分，需扣掉仍在快取中的 frames
+            const double cachedMs =
+                g_engine.nodeGraph.processingCacheFramesRemaining / sr * 1000.0;
+            g_stamp.posMs = static_cast<double>(cursor) / c->sampleRate * 1000.0 -
+                            cachedMs * c->pitch;
+            g_stamp.at = endAt;
+            g_stamp.rate = c->pitch;
+            g_stamp.valid = true;
+        } else {
+            g_stamp.valid = false;  // 播完：位置不再推進
+        }
+    }
+    g_trackLock.clear(std::memory_order_release);
+}
 
 std::string lowerExt(const std::string& path) {
     const auto dot = path.find_last_of('.');
@@ -187,6 +346,7 @@ Clip* loadClip(const char* path) {
 
 void destroyClip(Clip* c) {
     if (!c) return;
+    untrack(c);
     if (c->soundOk) ma_sound_uninit(&c->sound);
     if (c->bufferOk) ma_audio_buffer_uninit(&c->buffer);
     delete c;
@@ -205,6 +365,8 @@ void InitAudioDevice(void) {
     // 音樂與打擊聲從引擎送出的到實際發聲可達 ~30-45ms，聽節拍打會系統性偏晚；
     // 這裡的音樂全部預先解碼成 PCM，混音負載極輕，5ms 回呼頻率不成問題。
     cfg.periodSizeInFrames = 240;  // 5ms @48kHz（其他取樣率同樣是 ~5ms 等級）
+    cfg.onProcess = onEngineProcess;
+    cfg.notificationCallback = onDeviceNotification;
     if (ma_engine_init(&cfg, &g_engine) == MA_SUCCESS) g_engineReady = true;
 }
 
@@ -217,9 +379,7 @@ void CloseAudioDevice(void) {
 bool IsAudioDeviceReady(void) { return g_engineReady; }
 
 float GetAudioOutputLatencyMs(void) {
-    const double m = measureOutputLatencyMs();
-    g_outputLatencyMs += (m - g_outputLatencyMs) * 0.25;  // 平滑：server 會動態調整 buffer
-    return (float)g_outputLatencyMs;
+    return static_cast<float>(g_outputLatencyMs.load());
 }
 
 void SetTraceLogLevel(int) {}
@@ -234,7 +394,10 @@ Music LoadMusicStream(const char* fileName) {
 void UnloadMusicStream(Music music) { destroyClip(clipOf(music.stream.buffer)); }
 
 void PlayMusicStream(Music music) {
-    if (Clip* c = clipOf(music.stream.buffer)) ma_sound_start(&c->sound);
+    if (Clip* c = clipOf(music.stream.buffer)) {
+        ma_sound_start(&c->sound);
+        track(c);
+    }
 }
 
 void StopMusicStream(Music music) {
@@ -248,9 +411,7 @@ void PauseMusicStream(Music music) {
     if (Clip* c = clipOf(music.stream.buffer)) ma_sound_stop(&c->sound);
 }
 
-void ResumeMusicStream(Music music) {
-    if (Clip* c = clipOf(music.stream.buffer)) ma_sound_start(&c->sound);
-}
+void ResumeMusicStream(Music music) { PlayMusicStream(music); }
 
 void UpdateMusicStream(Music) {}  // 引擎自有執行緒，免手動補緩衝
 
@@ -258,6 +419,7 @@ void SeekMusicStream(Music music, float position) {
     if (Clip* c = clipOf(music.stream.buffer)) {
         const ma_uint64 frame = static_cast<ma_uint64>(std::max(0.0f, position) * c->sampleRate);
         ma_sound_seek_to_pcm_frame(&c->sound, frame);
+        track(c);
     }
 }
 
@@ -266,7 +428,10 @@ void SetMusicVolume(Music music, float volume) {
 }
 
 void SetMusicPitch(Music music, float pitch) {
-    if (Clip* c = clipOf(music.stream.buffer)) ma_sound_set_pitch(&c->sound, pitch);
+    if (Clip* c = clipOf(music.stream.buffer)) {
+        ma_sound_set_pitch(&c->sound, pitch);
+        c->pitch = pitch;
+    }
 }
 
 float GetMusicTimePlayed(Music music) {
@@ -275,6 +440,18 @@ float GetMusicTimePlayed(Music music) {
     float cursor = 0.0f;
     ma_sound_get_cursor_in_seconds(&c->sound, &cursor);
     return cursor;
+}
+
+std::optional<double> GetMusicAudibleMs(Music music, SteadyClock::time_point t) {
+    AudibleStamp s;
+    {
+        TrackGuard lk;
+        if (g_tracked == nullptr || g_tracked != clipOf(music.stream.buffer)) return {};
+        s = g_stamp;
+    }
+    const double ms = std::chrono::duration<double, std::milli>(t - s.at).count();
+    if (!s.valid || ms > 200.0) return {};  // 裝置停擺時不外插過久的資料
+    return s.posMs + ms * s.rate;
 }
 
 float GetMusicTimeLength(Music music) {

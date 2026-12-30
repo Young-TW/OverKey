@@ -13,17 +13,23 @@ enum class NoteState { Idle, Holding, Done };  // Holding 僅用於長押
 
 const char* judgeName(Judgment j);
 
-// 平滑歌曲時鐘：每幀以 frame delta 前進，音訊播放位置僅作緩慢校正，
-// 避免直接讀取量化的音訊位置造成下落頓挫。完全不碰渲染/音訊 API。
+// 平滑歌曲時鐘：每幀以 frame delta 前進，並以微幅變速持續貼齊音訊播放位置
+// （起播誤差、音效卡與系統時鐘的漂移都會收斂到 0）。完全不碰渲染/音訊 API。
 class SongClock {
 public:
     explicit SongClock(double leadInMs) : timeMs_(-leadInMs) {}
 
-    // frameDeltaMs：本幀經過的毫秒；audioPosMs：音訊播放位置(ms)，<0 表示無音訊。
+    // frameDeltaMs：本幀經過的毫秒；audioPosMs：此刻聽到的音訊位置(ms，須為連續值)，<0 表示無音訊。
     void tick(double frameDeltaMs, double audioPosMs);
 
     // rate mod：開始後歌曲時間以 rate× 前進（音訊需另外 SetMusicPitch(rate) 對齊）。
     void setRate(double r) { rate_ = (r > 0.0) ? r : 1.0; }
+
+    // 下一個有效的音訊位置直接對齊（起播／尋址／恢復播放後，那一刻的誤差不值得慢慢收）
+    void reanchor() { anchorPending_ = true; }
+
+    // 為消除 errMs 誤差，本幀（frameDeltaMs）應加上的修正量；變速幅度限制在察覺不到的範圍
+    static double slew(double errMs, double frameDeltaMs);
 
     double timeMs() const { return timeMs_; }
     bool running() const { return started_; }          // 已過開場倒數
@@ -34,6 +40,7 @@ public:
         timeMs_ = ms;
         started_ = true;
         startedThisTick_ = false;
+        anchorPending_ = true;
     }
 
 private:
@@ -42,6 +49,7 @@ private:
     double lastAudioPosMs_ = -1.0;  // 上一幀的音訊位置（偵測凍結 / 繞回用），<0 = 尚未見過音訊
     bool started_ = false;
     bool startedThisTick_ = false;
+    bool anchorPending_ = true;
 };
 
 // 一局遊玩的純邏輯：音符狀態、判定、計分、統計。

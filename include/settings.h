@@ -9,6 +9,7 @@ class Viewport;
 
 struct Settings {
     int audioOffsetMs = 0;       // 加到歌曲時鐘的偏移（正值＝視判定整體延後）
+    int visualOffsetMs = 0;      // 只移動畫面的偏移（正值＝音符提早抵達判定線，補償螢幕延遲）
     float scrollSpeed = 1.0f;    // 下落速度倍率（越大越快）
     float musicVolume = 0.7f;    // 背景音樂音量 0..1
     float effectVolume = 0.7f;   // 擊打音效音量 0..1

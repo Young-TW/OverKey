@@ -30,6 +30,8 @@ Settings loadSettings(const std::filesystem::path& file) {
         try {
             if (key == "audioOffsetMs") {
                 s.audioOffsetMs = std::stoi(val);
+            } else if (key == "visualOffsetMs") {
+                s.visualOffsetMs = std::stoi(val);
             } else if (key == "scrollSpeed") {
                 s.scrollSpeed = std::stof(val);
             } else if (key == "musicVolume") {
@@ -82,6 +84,7 @@ void saveSettings(const Settings& s, const std::filesystem::path& file) {
     std::ofstream out(file, std::ios::trunc);
     if (!out.is_open()) return;
     out << "audioOffsetMs=" << s.audioOffsetMs << "\n";
+    out << "visualOffsetMs=" << s.visualOffsetMs << "\n";
     out << "scrollSpeed=" << s.scrollSpeed << "\n";
     out << "musicVolume=" << s.musicVolume << "\n";
     out << "effectVolume=" << s.effectVolume << "\n";

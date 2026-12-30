@@ -46,7 +46,7 @@ and `.qua` formats.
   indicator, then **cached to `overkey-cache.txt`** (mtime/size validated) together with
   the sort state and the last selected map, so relaunching restores the menu exactly
   where you left it without recomputing.
-- **Settings** (persisted to `overkey.cfg`): audio offset,
+- **Settings** (persisted to `overkey.cfg`): audio offset, visual offset,
   scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
 - **Result screen**: grade, accuracy, per-tier counts, timing-error histogram, and a
   suggested offset for calibration. The full stats are persisted with your best score —
@@ -172,6 +172,10 @@ give the smoothest scrolling.
 After a play, the result screen shows your mean timing error and a suggested audio
 offset. Set it under `Tab → Audio offset` so judgment lines up with the music.
 
+Set the audio offset first. If notes then still *look* early or late against the
+judgment line, adjust `Visual offset`: it moves only the picture, never judgment.
+Recalibrate when you change headphones or speakers.
+
 ## Architecture
 
 ```
@@ -182,6 +186,8 @@ include/metric_cache.h, src/metric_cache.cpp  menu state + sort/difficulty metri
 include/map_import.h, src/map_import.cpp  background .osz/.qp unpacker (MapImporter, miniz)
 include/settings.*                Settings struct + load/save
 include/tui.h, src/tui.cpp        terminal layer: raw mode, Kitty input, eighth-block canvas
+include/kitty_gfx.h, src/kitty_gfx.cpp  Kitty image placement (round notes, backgrounds)
+include/frame_pacer.h, src/frame_pacer.cpp  frame cadence and thread scheduling
 src/tui_main.cpp                  the game (menu, gameplay, settings, result)
 include/rl_compat.h, src/rl_compat.cpp  raylib-compatible audio/image shim (miniaudio + stb)
 include/raii.h                    RAII wrappers for music/sound resources

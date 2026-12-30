@@ -8,6 +8,7 @@
 #include <cstdlib>
 
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <unistd.h>
 
 #include "frame_pacer.h"
@@ -67,6 +68,7 @@ Terminal::Terminal() {
     ok_ = true;
 
     writer_ = std::thread(&Terminal::writerLoop, this);  // 背景輸出
+    if (pipe(wakePipe_) == 0) reader_ = std::thread(&Terminal::readerLoop, this);
 
     refreshSize();
     // 替代螢幕、隱藏游標、推入 Kitty keyboard 旗標（1 區分 + 2 事件類型 + 8 全鍵escape）
@@ -81,6 +83,12 @@ Terminal::~Terminal() {
         stop_ = true;
     }
     cv_.notify_one();
+    if (reader_.joinable()) {
+        (void)!::write(wakePipe_[1], "x", 1);
+        reader_.join();
+    }
+    for (int fd : wakePipe_)
+        if (fd >= 0) close(fd);
     if (writer_.joinable()) writer_.join();  // 確保還原序列已寫出
     tcsetattr(STDIN_FILENO, TCSANOW, &orig_);
 }
@@ -130,6 +138,10 @@ void Terminal::refreshSize() {
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0) {
         rows_ = ws.ws_row;
         cols_ = ws.ws_col;
+        if (ws.ws_col > 0 && ws.ws_xpixel >= ws.ws_col && ws.ws_ypixel >= ws.ws_row) {
+            cellW_ = ws.ws_xpixel / ws.ws_col;
+            cellH_ = ws.ws_ypixel / ws.ws_row;
+        }
     }
 }
 
@@ -137,12 +149,45 @@ std::vector<KeyEvent> Terminal::poll() {
     std::vector<KeyEvent> events;
     if (!ok_) return events;
 
-    char tmp[512];
-    ssize_t n;
-    while ((n = read(STDIN_FILENO, tmp, sizeof(tmp))) > 0) {
-        buf_.append(tmp, static_cast<size_t>(n));
+    {
+        std::lock_guard<std::mutex> lk(inMtx_);
+        inTaken_.swap(inq_);
     }
+    for (const InputChunk& c : inTaken_) {
+        const size_t first = events.size();
+        buf_ += c.bytes;
+        parseInput(events);
+        for (size_t i = first; i < events.size(); ++i) events[i].at = c.at;
+    }
+    inTaken_.clear();
+    return events;
+}
 
+void Terminal::readerLoop() {
+    const RealtimeScope realtime{std::chrono::milliseconds(2)};
+    char tmp[512];
+    for (;;) {
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(STDIN_FILENO, &fds);
+        FD_SET(wakePipe_[0], &fds);
+        if (select(std::max(STDIN_FILENO, wakePipe_[0]) + 1, &fds, nullptr, nullptr, nullptr) < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        const auto at = std::chrono::steady_clock::now();
+        if (FD_ISSET(wakePipe_[0], &fds)) return;
+        const ssize_t n = read(STDIN_FILENO, tmp, sizeof(tmp));
+        if (n > 0) {
+            std::lock_guard<std::mutex> lk(inMtx_);
+            inq_.push_back({std::string(tmp, static_cast<size_t>(n)), at});
+        } else {  // 終端機已關閉時 select 會一直回報可讀，避免空轉
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+}
+
+void Terminal::parseInput(std::vector<KeyEvent>& events) {
     size_t i = 0;
     while (i < buf_.size()) {
         const unsigned char c = buf_[i];
@@ -225,7 +270,6 @@ std::vector<KeyEvent> Terminal::poll() {
         i = j + 1;
     }
     buf_.erase(0, i);
-    return events;
 }
 
 // ---------------- PixelCanvas ----------------

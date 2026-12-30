@@ -8,6 +8,9 @@
 // 重新實作 TUI 用到的那組 API，型別與函式簽名刻意對齊 raylib，讓 tui_main.cpp 幾乎免改。
 // 皆為純 CPU 實作，不需視窗、OpenGL 或 X11。
 
+#include <chrono>
+#include <optional>
+
 #ifndef PI
 #define PI 3.14159265358979323846f
 #endif
@@ -54,7 +57,7 @@ void InitAudioDevice(void);
 void CloseAudioDevice(void);
 bool IsAudioDeviceReady(void);
 void SetTraceLogLevel(int logLevel);  // no-op，僅為相容
-// 估測「音訊提交 → 實際發聲」的管線延遲（ms，wall-clock 域），播放中動態平滑。
+// 「現在觸發播放 → 實際發聲」的延遲（ms，wall-clock 域）。
 // 音樂提前此量開始／尋址，可讓聽到的節拍對齊判定時鐘（內建 universal offset）。
 float GetAudioOutputLatencyMs(void);
 
@@ -71,6 +74,9 @@ void SetMusicVolume(Music music, float volume);
 void SetMusicPitch(Music music, float pitch);
 float GetMusicTimePlayed(Music music);
 float GetMusicTimeLength(Music music);
+// steady_clock 時刻 t 從喇叭發出的歌曲位置（ms，連續不跳階；剛起播時可為負）。
+// 只追蹤最近一次 Play/Resume/Seek 的音樂；剛操作完、停止或裝置停擺時無值。
+std::optional<double> GetMusicAudibleMs(Music music, std::chrono::steady_clock::time_point t);
 
 // ---- 短音效 ----
 Sound LoadSound(const char* fileName);

@@ -54,6 +54,7 @@ Beatmap Mods::apply(const Beatmap& map, unsigned seed) const {
 PlayRules Mods::playRules() const {
     PlayRules r;
     r.rate = rate();
+    r.judgeReleases = judgeReleases;
     r.windowScale = judge == JudgeLevel::Easy ? 1.4 : (judge == JudgeLevel::Hard ? 0.7 : 1.0);
     return r;
 }
@@ -61,6 +62,7 @@ PlayRules Mods::playRules() const {
 ScoreGroup Mods::scoreGroup() const {
     ScoreGroup g{rate(), ""};
     if (noLongNotes) append(g.rules, kNoLnTag);
+    if (judgeReleases) append(g.rules, "LNR");
     if (judge == JudgeLevel::Easy) append(g.rules, "EASY");
     if (judge == JudgeLevel::Hard) append(g.rules, "HARD");
     return g;

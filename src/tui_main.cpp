@@ -69,6 +69,7 @@ int main(int argc, char* argv[]) {
         }
         Mods mods;
         mods.judge = static_cast<JudgeLevel>(settings.judgeLevel);
+        mods.judgeReleases = settings.judgeReleases;
         // 排序／分組狀態：跨場次保留，並經由 overkey-cache.txt 跨啟動保留
         SortKey sortKey = static_cast<SortKey>(cache.sortKey());
         bool sortAsc = cache.sortAsc();
@@ -87,6 +88,7 @@ int main(int argc, char* argv[]) {
             if (choice == kMenuMods) {
                 runModMenu(term, mods);
                 settings.judgeLevel = static_cast<int>(mods.judge);
+                settings.judgeReleases = mods.judgeReleases;
                 saveSettings(settings, kConfigFile);
                 continue;
             }

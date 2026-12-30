@@ -28,7 +28,8 @@ and `.qua` formats.
   map's OD, Quaver Standard windows), so the numbers match what the same play is worth there.
 - **Live QR / pp counter** in the gameplay HUD, computed the way each game does it: pp uses
   the star rating of the map up to now, Quaver rating uses the whole map's difficulty.
-- **Long notes** with press/hold/release judging.
+- **Long notes**: hold through the end by default, or turn on *LN release* in the mod menu to
+  be judged on when you let go.
 - **Smooth, constant-velocity scroll clock** (frame-delta driven, audio used only as a
   drift anchor — no judder from the quantized audio position).
 - **Song select** with metadata panel and **chorus preview** on hover (osu `PreviewTime`),

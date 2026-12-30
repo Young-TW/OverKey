@@ -56,6 +56,8 @@ private:
 struct PlayRules {
     double rate = 1.0;  // 播放倍率；判定窗隨之放大，使實際毫秒數不變
     double windowScale = 1.0;  // 判定難度：> 1 較寬鬆
+    // 長押尾端依放開時機判定（窗寬 1.5 倍，一直不放算 Miss）；false = 按住到尾即 Perfect
+    bool judgeReleases = false;
 };
 
 // 一局遊玩的純邏輯：音符狀態、判定、計分、統計。

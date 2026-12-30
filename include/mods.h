@@ -9,7 +9,7 @@
 
 enum class JudgeLevel { Easy, Normal, Hard };
 
-// 本次遊玩的修改項目。judge 會存進設定檔，其餘每次啟動恢復預設
+// 本次遊玩的修改項目。judge 與 judgeReleases 會存進設定檔，其餘每次啟動恢復預設
 struct Mods {
     static constexpr double kRateMin = 0.5;
     static constexpr double kRateMax = 2.0;
@@ -20,6 +20,7 @@ struct Mods {
     bool random = false;    // 隨機重排軌道
     bool noLongNotes = false;
     bool hidden = false;    // 音符接近判定線前消失
+    bool judgeReleases = false;  // 長押尾端依放開時機判定
     JudgeLevel judge = JudgeLevel::Normal;  // OverKey 自身的判定窗；不影響 pp / rating
 
     double rate() const { return ratePercent / 100.0; }

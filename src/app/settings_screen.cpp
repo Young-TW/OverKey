@@ -167,6 +167,8 @@ void runModMenu(Terminal& term, Mods& mods) {
         {"No LN", "turn long notes into taps (ranked separately)", &mods.noLongNotes},
         {"Hidden", "notes vanish before the judgment line", &mods.hidden},
         {"Judgment", "hit window size (ranked separately; pp and rating unaffected)", nullptr},
+        {"LN release", "judge when you let go of long notes (ranked separately)",
+         &mods.judgeReleases},
         {"Auto-play", "watch a perfect play, not recorded", &mods.autoPlay},
     };
     constexpr int kItems = static_cast<int>(std::size(items));

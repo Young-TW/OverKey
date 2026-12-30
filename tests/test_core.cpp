@@ -272,6 +272,26 @@ void testLongNote() {
     CHECK(s2.combo() == 0);
 }
 
+void testReleaseJudgment() {
+    std::printf("release judgment\n");
+    auto tail = [](double releaseAt) {
+        PlayRules rules;
+        rules.judgeReleases = true;
+        PlaySession s({{0, 1000, 1500}}, rules);
+        s.press(0, 1000);
+        s.advance(1500);
+        CHECK(s.count(Judgment::Perfect) == 1);  // 到尾端還不算完成
+        if (releaseAt > 0) s.release(0, releaseAt);
+        s.advance(3000);
+        return s.lastJudgment();
+    };
+    CHECK(tail(1540) == Judgment::Perfect);  // 40/1.5 = 27ms
+    CHECK(tail(1590) == Judgment::Great);
+    CHECK(tail(1320) == Judgment::Bad);
+    CHECK(tail(1300) == Judgment::Miss);
+    CHECK(tail(0) == Judgment::Miss);        // 一直沒放
+}
+
 void testSongClock() {
     std::printf("song clock\n");
     SongClock c(2000.0);                    // 2s 倒數
@@ -976,6 +996,9 @@ void testMenuCache() {
 }  // namespace
 
 int main() {
+    std::error_code ec;
+    fs::remove_all(fs::temp_directory_path() / "overkey_test", ec);  // 前次中斷的殘留
+
     testMapParsing();
     testQuaParsing();
     testJudgmentTiers();
@@ -984,6 +1007,7 @@ int main() {
     testJudgeLevels();
     testScoringAndMiss();
     testLongNote();
+    testReleaseJudgment();
     testSongClock();
     testSongClockSync();
     testSongClockPastAudioEnd();
@@ -1000,7 +1024,6 @@ int main() {
     testKeyFilter();
     testMenuCache();
 
-    std::error_code ec;
     fs::remove_all(fs::temp_directory_path() / "overkey_test", ec);
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

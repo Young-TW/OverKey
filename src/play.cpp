@@ -11,6 +11,7 @@ constexpr Judgment kTiers[] = {Judgment::Perfect, Judgment::Great, Judgment::Goo
                                Judgment::Bad};
 constexpr double kHitWindowMs = PlaySession::kWindowMs.back();  // 最大判定視窗
 constexpr int kPoints[] = {0, 300, 200, 100, 50, 0};        // 對應 Judgment 列舉
+constexpr double kReleaseLenience = 1.5;                    // 尾端判定窗的放寬倍數
 constexpr double kEndPadMs = 1500.0;                        // 最後音符後到結算的餘量
 constexpr double kMaxBackwardAlignMs = 500.0;               // 音訊錨點允許的回拉上限
 
@@ -118,12 +119,13 @@ void PlaySession::release(int lane, double songTimeMs) {
     state_[idx] = NoteState::Done;
     holding_[lane] = -1;
 
-    if (songTimeMs < n.endTime - hitWindowMs_) {
+    const double lenience = rules_.judgeReleases ? kReleaseLenience : 1.0;
+    if (songTimeMs < n.endTime - hitWindowMs_ * lenience) {
         addJudgment(Judgment::Miss);  // 提早放開
     } else {
         const double err = songTimeMs - n.endTime;
         recordError(err);
-        const Judgment tailJ = judgeByError(std::abs(err));
+        const Judgment tailJ = judgeByError(std::abs(err) / lenience);
         addJudgment(tailJ);
         if (tailJ != Judgment::Miss) events_.push_back({lane, tailJ, err / rules_.rate});
     }
@@ -143,8 +145,13 @@ void PlaySession::advance(double songTimeMs) {
                 }
                 break;
             case NoteState::Holding:
-                // 一路按到尾端 → 尾部 Perfect（提早放開在 release 處理）
-                if (songTimeMs >= n.endTime) {
+                if (rules_.judgeReleases) {
+                    if (songTimeMs > n.endTime + hitWindowMs_ * kReleaseLenience) {
+                        state_[i] = NoteState::Done;
+                        holding_[n.column] = -1;
+                        addJudgment(Judgment::Miss);
+                    }
+                } else if (songTimeMs >= n.endTime) {  // 一路按到尾端 → 尾部 Perfect
                     state_[i] = NoteState::Done;
                     holding_[n.column] = -1;
                     addJudgment(Judgment::Perfect);

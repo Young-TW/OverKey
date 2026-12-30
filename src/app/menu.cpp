@@ -15,6 +15,7 @@
 #include "fps_meter.h"
 #include "frame_pacer.h"
 #include "graphics.h"
+#include "help_screen.h"
 #include "loader.h"
 #include "note_renderer.h"
 #include "pp.h"
@@ -397,7 +398,17 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 }
                 continue;
             }
-            if (e.code == '/') { searching = true; continue; }
+            if (e.text() == '?') {  // 完整按鍵表；封面會蓋住文字，先移除（回來後正常重載）
+                if (!coverPath.empty()) term.write(kKittyDeleteAll);
+                coverPath.clear();
+                coverRows = 0;
+                canvas.setReserved(0, 0, -1, -1);
+                runHelp(term);
+                canvas.forceRedraw();
+                prev = Clock::now();
+                break;
+            }
+            if (e.text() == '/') { searching = true; continue; }
             if (e.text() == 's' || e.text() == 'S') {  // s 換排序鍵；S（Shift+s）反轉方向
                 if (e.text() == 's') sortKey = nextSortKey(sortKey);
                 else sortAsc = !sortAsc;
@@ -735,10 +746,10 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         canvas.clear();
         canvas.putText(2, 1, "OVERKEY  (TUI)", kGold);
         canvas.putText(2, 2,
-                       searching ? "words, or star>4 qd<20 keys=7 length<3:00 notes>1000 acc<95 grade>=A "
-                                   "played<7   enter play   esc clear"
-                                 : "enter play  r best  h history  p preview  x practice  f favorite  F favorites only  "
-                                   "/ search  s/S sort  4-7 keys  t stats  m mods  tab settings  q quit",
+                       strutil::ellipsizeDisplay(
+                           searching ? "words, or conditions like star>4 keys=7   enter play   esc clear"
+                                     : "enter play   / search   m mods   tab settings   ? all keys   q quit",
+                           term.cols() - 3),
                        kGray);
         {  // 鍵數篩選指示（右側）：亮金＝顯示、灰＝隱藏
             int x = term.cols() - 2 - (kKeyFilterMax - kKeyFilterMin + 1) * 3;
@@ -783,9 +794,9 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             }
             canvas.putText(2, 3, line, kGold);
         }
-        if (const std::string label = mods.label(); !label.empty())
-            canvas.putText(term.cols() / 2 - 2, 1, "MODS " + label, kGold);
-        if (mods.autoPlay) canvas.putText(term.cols() / 2 - 2, 2, "AUTO", kGold);
+        std::string modLine = mods.label();
+        if (mods.autoPlay) modLine += modLine.empty() ? "AUTO" : " AUTO";
+        if (!modLine.empty()) canvas.putText(term.cols() / 2 - 2, 1, "MODS " + modLine, kGold);
 
         if (rows.empty()) {
             canvas.putText(2, 4,

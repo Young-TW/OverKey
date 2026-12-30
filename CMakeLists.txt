@@ -114,6 +114,7 @@ add_executable(overkey-tui
     src/tui_main.cpp
     src/app/entry.cpp
     src/app/graphics.cpp
+    src/app/help_screen.cpp
     src/app/history_screen.cpp
     src/app/menu.cpp
     src/app/note_renderer.cpp

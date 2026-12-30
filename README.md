@@ -207,6 +207,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Practice a section (in menu) | `x`, then `↑` `↓` start or end / `←` `→` `h` `l` move / `-` `=` rate |
 | Favorite / favorites only (in menu) | `f` / `F` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
+| All keys (in menu) | `?` |
 | Menu navigate | `↑↓` or `j k`, Enter, `q` |
 
 **Requires a terminal that supports the Kitty keyboard protocol** (kitty,

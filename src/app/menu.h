@@ -16,7 +16,7 @@ inline constexpr int kMenuResult = -4;  // 回放選取譜面的歷史最佳結�
 // 回傳 kMenuQuit=離開、kMenuSettings=設定，否則為選擇的 index；
 // sortKey/sortAsc 由呼叫端持有，跨場次保留排序/分組狀態
 int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
-            const Settings& settings, float rate, bool autoPlay, const ScoreBook& scores,
+            const Settings& settings, float rate, bool autoPlay, ScoreBook& scores,
             MapImporter& importer, const fs::path& mapsDir, SortKey& sortKey, bool& sortAsc,
             int& keyFilter, MenuCache& cache);
 

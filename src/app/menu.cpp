@@ -214,7 +214,7 @@ void drawMapPreview(PixelCanvas& canvas, const std::string& label, const MenuInf
 }  // namespace
 
 int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
-            const Settings& settings, float rate, bool autoPlay, const ScoreBook& scores,
+            const Settings& settings, float rate, bool autoPlay, ScoreBook& scores,
             MapImporter& importer, const fs::path& mapsDir, SortKey& sortKey, bool& sortAsc,
             int& keyFilter, MenuCache& cache) {
     PixelCanvas canvas(term.cols(), term.rows());
@@ -272,7 +272,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (bests.size() != entries.size()) {
             bests.assign(entries.size(), ScoreRecord{});
             for (int i = 0; i < static_cast<int>(entries.size()); ++i)
-                bests[i] = scores.best(entries[i].path.string());
+                bests[i] = scores.best(entries[i].hash);
         }
         auto rowOf = [&](int i) {
             return SortRow{&entries[i].label, &entries[i].metrics, &bests[i]};
@@ -349,7 +349,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         }
 
         ingestNewMaps(importer, mapsDir, entries, selected,
-                      cache);  // 背景解壓的新譜面即時進清單
+                      cache, scores);  // 背景解壓的新譜面即時進清單
         if (filterDirty || entries.size() != lastCount) refilter();
 
         for (const KeyEvent& e : term.poll()) {
@@ -447,7 +447,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (filtered.empty()) continue;
             if (e.code == 'j' || e.code == kKeyDown) stepSel(1);
             if (e.code == 'k' || e.code == kKeyUp) stepSel(-1);
-            if (e.code == 'r' && scores.best(entries[selected].path.string()).valid)
+            if (e.code == 'r' && scores.best(entries[selected].hash).valid)
                 return leave(kMenuResult);  // 回放歷史最佳結算
             if (e.code == 13 || e.code == 32) return leave(selected);
         }
@@ -877,7 +877,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 std::snprintf(buf, sizeof(buf), "length %d:%02d", sec / 60, sec % 60);
                 canvas.putText(px, y++, buf, kWhite);
                 ++y;
-                const ScoreRecord rec = scores.best(entries[selected].path.string());
+                const ScoreRecord rec = scores.best(entries[selected].hash);
                 canvas.putText(px, y++, "BEST", kGray);
                 if (rec.valid) {
                     std::snprintf(buf, sizeof(buf), "%s  %.2f%%", rec.grade.c_str(),

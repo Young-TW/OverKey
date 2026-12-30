@@ -53,6 +53,16 @@ fs::path writeOsu(const std::string& name, int mode, int keys, int previewTime,
     return p;
 }
 
+ScoreRecord scoreOf(int score, double accuracy, const std::string& grade) {
+    ScoreRecord r;
+    r.score = score;
+    r.accuracy = accuracy;
+    r.grade = grade;
+    r.maxCombo = 1;
+    r.valid = true;
+    return r;
+}
+
 // 7K 各軌道中心 x，使 (x*keys)/512 還原成 column
 int colX(int col, int keys) { return (col * 512 + 256) / keys; }
 
@@ -320,62 +330,80 @@ void testSongClockPastAudioEnd() {
 void testScores() {
     std::printf("scores\n");
     const fs::path f = fs::temp_directory_path() / "overkey_test" / "scores.txt";
+    const fs::path bak = f.string() + ".bak";
     fs::create_directories(f.parent_path());
     fs::remove(f);
-    const std::string key = "maps/Song [HARD].osu";  // key 含空白/括號
+    fs::remove(bak);
+    ScoreRecord rec;
+    rec.mapHash = "00ff";
+    rec.path = "maps/Song [HARD].osu";  // 含空白/括號
+    rec.playedAt = 1700000000;
+    rec.score = 1000;
+    rec.accuracy = 90.0;
+    rec.grade = "A";
+    rec.maxCombo = 100;
+    rec.counts = {120, 30, 5, 2, 1};
+    rec.meanErrMs = -3.5;
+    rec.errSamples = 158;
+    rec.audioOffsetMs = 12;
+    rec.hist[17] = 3;
+    rec.hist[25] = 15;
+    rec.osuCounts = {90, 50, 10, 5, 2, 1};
+    rec.quaverCounts = {80, 60, 10, 5, 2, 1};
     {
-        ScoreRecord rec{1000, 90.0, "A", 100, true};  // v2 延伸欄位填入完整結算統計
-        rec.counts = {120, 30, 5, 2, 1};
-        rec.meanErrMs = -3.5;
-        rec.errSamples = 158;
-        rec.audioOffsetMs = 12;
-        rec.hist[17] = 3;
-        rec.hist[20] = 140;
-        rec.hist[25] = 15;
-        rec.osuCounts = {90, 50, 10, 5, 2, 1};
-        rec.quaverCounts = {80, 60, 10, 5, 2, 1};
-
         ScoreBook sb(f);
-        CHECK(!sb.best(key).valid);                                   // 一開始無紀錄
-        CHECK(sb.submit(key, rec));                                   // 新紀錄
-        CHECK(!sb.submit(key, {800, 80.0, "B", 50}));                // 較低不更新
-        rec.score = 1500; rec.accuracy = 95.5; rec.grade = "S"; rec.maxCombo = 200;
-        CHECK(sb.submit(key, rec));                                   // 更高刷新
-        const ScoreRecord r = sb.best(key);
-        CHECK(r.valid && r.score == 1500 && r.grade == "S" && r.maxCombo == 200);
-        CHECK(r.accuracy > 95.4 && r.accuracy < 95.6);
+        CHECK(!sb.best("00ff").valid);
+        CHECK(sb.add(rec));
+        rec.score = 800;
+        CHECK(!sb.add(rec));  // 較低：保留紀錄但不是最佳
+        rec.score = 1500;
+        CHECK(sb.add(rec));
+        CHECK(sb.best("00ff").score == 1500);
+        CHECK(sb.history("00ff").size() == 3);
+        CHECK(sb.history("other").empty());
     }
     {
-        ScoreBook sb2(f);                                            // 重載：持久化（含 v2 欄位）
-        const ScoreRecord r = sb2.best(key);
-        CHECK(r.valid && r.score == 1500 && r.grade == "S");
-        CHECK(r.counts[0] == 120 && r.counts[3] == 2 && r.counts[4] == 1);
-        CHECK(r.errSamples == 158 && r.audioOffsetMs == 12);
-        CHECK(r.meanErrMs > -3.6 && r.meanErrMs < -3.4);
-        CHECK(r.hist[17] == 3 && r.hist[20] == 140 && r.hist[25] == 15);
+        const ScoreBook sb(f);  // 重載
+        const auto h = sb.history("00ff");
+        CHECK(h.size() == 3 && h[0].score == 1000 && h[1].score == 800);
+        const ScoreRecord r = sb.best("00ff");
+        CHECK(r.valid && r.score == 1500 && r.grade == "A" && r.playedAt == 1700000000);
+        CHECK(r.path == "maps/Song [HARD].osu");
+        CHECK(r.counts[0] == 120 && r.counts[4] == 1 && r.errSamples == 158);
+        CHECK(r.audioOffsetMs == 12 && r.meanErrMs == -3.5);
+        CHECK(r.hist[17] == 3 && r.hist[25] == 15);
         CHECK(r.hasRating() && r.osuCounts[1] == 50 && r.quaverCounts[0] == 80);
+        CHECK(!fs::exists(bak));
     }
-    {   // v1 舊格式行（無 v2 欄位）仍要能讀入，延伸欄位保持預設零值
-        std::ofstream out(f, std::ios::trunc);
-        out << "1234\t88.5\tB\t77\tmaps/Legacy Song [4K].osu\n";
-        out.close();
-        const ScoreRecord r = ScoreBook(f).best("maps/Legacy Song [4K].osu");
-        CHECK(r.valid && r.score == 1234 && r.grade == "B" && r.maxCombo == 77);
-        CHECK(r.accuracy > 88.4 && r.accuracy < 88.6);
-        CHECK(r.errSamples == 0 && r.counts[0] == 0 && r.hist[20] == 0);
-        CHECK(!r.hasRating());
+    {  // 舊格式 v1 / v2：以路徑對應到雜湊後改存新格式，並保留備份
+        {
+            std::ofstream out(f, std::ios::trunc);
+            out << "1234\t88.5\tB\t77\tmaps/Legacy Song [4K].osu\n";
+            out << "900\t91\tA\t70\tv2\t10,2,1,0,3\t-2.5\t13\t-20\t";
+            for (int i = 0; i < ScoreRecord::kHistBins; ++i)
+                out << (i ? "," : "") << (i == 20 ? 13 : 0);
+            out << "\tmaps/V2 Song.osu\n";
+        }
+        ScoreBook sb(f);
+        CHECK(!sb.best("aa").valid);
+        sb.adopt("maps/Legacy Song [4K].osu", "aa");
+        sb.adopt("maps/unknown.osu", "cc");
+        sb.saveIfMigrated();
+        CHECK(fs::exists(bak));
+        ScoreBook sb2(f);
+        const ScoreRecord v1 = sb2.best("aa");
+        CHECK(v1.valid && v1.score == 1234 && v1.grade == "B" && v1.maxCombo == 77);
+        CHECK(v1.accuracy > 88.4 && v1.accuracy < 88.6 && !v1.hasRating());
+        sb2.adopt("maps/V2 Song.osu", "bb");  // 尚未對應的紀錄不會遺失
+        const ScoreRecord v2 = sb2.best("bb");
+        CHECK(v2.score == 900 && v2.counts[4] == 3 && v2.audioOffsetMs == -20 && v2.hist[20] == 13);
     }
-    {   // v2 舊格式：讀入後改以 v3 存檔，內容不變
-        std::ofstream out(f, std::ios::trunc);
-        out << "900\t91\tA\t70\tv2\t10,2,1,0,3\t-2.5\t13\t-20\t";
-        for (int i = 0; i < ScoreRecord::kHistBins; ++i) out << (i ? "," : "") << (i == 20 ? 13 : 0);
-        out << "\tmaps/V2 Song.osu\n";
-        out.close();
-        ScoreBook(f).save();
-        const ScoreRecord r = ScoreBook(f).best("maps/V2 Song.osu");
-        CHECK(r.valid && r.score == 900 && r.counts[4] == 3 && r.audioOffsetMs == -20);
-        CHECK(r.hist[20] == 13 && !r.hasRating());
-    }
+
+    const fs::path a = f.parent_path() / "a.bin", b = f.parent_path() / "b.bin";
+    { std::ofstream(a) << "abc"; std::ofstream(b) << "abc"; }
+    CHECK(hashFile(a) == "e71fa2190541574b");  // FNV-1a 64 標準測試值
+    CHECK(hashFile(a) == hashFile(b));
+    CHECK(hashFile(f.parent_path() / "missing").empty());
 }
 
 // 固定亂數譜：含和弦、疊鍵與長押。期望值由官方 C# 程式（osu! 2026.1204.0、
@@ -719,10 +747,10 @@ void testLibrary() {
     CHECK(groupName(SortKey::Title, tCjk) == "#");
 
     // Grade：等第佳者前、同等第 acc 高者前、無紀錄墊底（desc 仍墊底）
-    ScoreRecord sSS{100, 99.5, "SS", 1, true};
-    ScoreRecord sSa{90, 96.0, "S", 1, true};
-    ScoreRecord sSb{80, 95.5, "S", 1, true};
-    ScoreRecord sD{10, 60.0, "D", 1, true};
+    const ScoreRecord sSS = scoreOf(100, 99.5, "SS");
+    const ScoreRecord sSa = scoreOf(90, 96.0, "S");
+    const ScoreRecord sSb = scoreOf(80, 95.5, "S");
+    const ScoreRecord sD = scoreOf(10, 60.0, "D");
     ScoreRecord sNone;
     CHECK(gradeRank(&sSS) == 6);
     CHECK(gradeRank(&sD) == 1);

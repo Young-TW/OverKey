@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "pp.h"
+#include "scores.h"
 
 namespace {
 
@@ -49,6 +50,21 @@ MenuCache::MenuCache(std::filesystem::path file) : file_(std::move(file)) {
         }
         if (tag == "diffver") {
             ss >> diffVersion;
+            continue;
+        }
+        if (tag == "h") {
+            std::string mtime, size, hash, path;
+            if (!std::getline(ss, mtime, '\t') || !std::getline(ss, size, '\t') ||
+                !std::getline(ss, hash, '\t') || !std::getline(ss, path))
+                continue;
+            try {
+                Item& c = items_[path];
+                c.mtime = std::stoll(mtime);
+                c.size = std::stoull(size);
+                c.hash = hash;
+            } catch (...) {
+                items_.erase(path);
+            }
             continue;
         }
         if (tag != "m") continue;
@@ -99,18 +115,30 @@ void MenuCache::setSelected(const std::string& path) {
     dirty_ = true;
 }
 
+namespace {
+
+// 檔案現況（mtime/size）；讀不到回傳 false
+bool statFile(const std::filesystem::path& path, std::int64_t& mtime, std::uint64_t& size) {
+    std::error_code ec;
+    const auto wt = std::filesystem::last_write_time(path, ec);
+    if (ec) return false;
+    size = std::filesystem::file_size(path, ec);
+    if (ec) return false;
+    mtime = static_cast<std::int64_t>(wt.time_since_epoch().count());
+    return true;
+}
+
+}  // namespace
+
 bool MenuCache::apply(const std::filesystem::path& path, MapMetrics& m) const {
     const auto it = items_.find(path.string());
     if (it == items_.end()) return false;
     const Item& c = it->second;
     if (c.hasInfo && m.info && c.hasDiff && m.quaverDiff) return false;  // 已齊不用 stat
 
-    std::error_code ec;
-    const auto wt = std::filesystem::last_write_time(path, ec);
-    if (ec) return false;
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec) return false;
-    if (static_cast<std::int64_t>(wt.time_since_epoch().count()) != c.mtime || sz != c.size)
+    std::int64_t mtime = 0;
+    std::uint64_t size = 0;
+    if (!statFile(path, mtime, size) || mtime != c.mtime || size != c.size)
         return false;  // 檔案變動 → 快取失效
 
     bool filled = false;
@@ -126,19 +154,32 @@ bool MenuCache::apply(const std::filesystem::path& path, MapMetrics& m) const {
     return filled;
 }
 
+MenuCache::Item* MenuCache::freshItem(const std::filesystem::path& path) {
+    std::int64_t mtime = 0;
+    std::uint64_t size = 0;
+    if (!statFile(path, mtime, size)) return nullptr;
+    Item& c = items_[path.string()];
+    if (c.mtime != mtime || c.size != size) c = Item{};
+    c.mtime = mtime;
+    c.size = size;
+    return &c;
+}
+
+std::string MenuCache::hashOf(const std::filesystem::path& path) {
+    Item* c = freshItem(path);
+    if (!c) return "";
+    if (c->hash.empty()) {
+        c->hash = hashFile(path);
+        dirty_ = true;
+    }
+    return c->hash;
+}
+
 void MenuCache::store(const std::filesystem::path& path, const MapMetrics& m) {
     if (!m.info && !m.quaverDiff) return;
-    std::error_code ec;
-    const auto wt = std::filesystem::last_write_time(path, ec);
-    if (ec) return;
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec) return;
-
-    Item& c = items_[path.string()];
-    const auto count = static_cast<std::int64_t>(wt.time_since_epoch().count());
-    if (c.mtime != count || c.size != sz) c = Item{};  // 檔案變動 → 清掉舊欄位再合併
-    c.mtime = count;
-    c.size = sz;
+    Item* item = freshItem(path);
+    if (!item) return;
+    Item& c = *item;
     if (m.info) {
         c.info = *m.info;
         c.hasInfo = true;
@@ -160,13 +201,14 @@ void MenuCache::save() {
     out << "diffver\t" << kDifficultyVersion << '\n';
     for (const auto& [key, c] : items_) {
         const int flags = (c.hasInfo ? 1 : 0) | (c.hasDiff ? 2 : 0);
-        if (flags == 0) continue;
-        out << "m\t" << c.mtime << '\t' << c.size << '\t' << flags << '\t' << c.info.mode
+        if (flags != 0) out << "m\t" << c.mtime << '\t' << c.size << '\t' << flags << '\t' << c.info.mode
             << '\t' << c.info.keyCount << '\t' << c.info.lengthMs << '\t' << c.info.noteCount
             << '\t' << c.info.previewTimeMs << '\t' << c.quaverDiff << '\t' << c.osuStar
             << '\t' << sanitize(c.info.title) << '\t' << sanitize(c.info.artist) << '\t'
             << sanitize(c.info.version) << '\t' << sanitize(c.info.audioFilename) << '\t'
             << sanitize(c.info.backgroundFilename) << '\t' << key << '\n';
+        if (!c.hash.empty())
+            out << "h\t" << c.mtime << '\t' << c.size << '\t' << c.hash << '\t' << key << '\n';
     }
     dirty_ = false;
 }

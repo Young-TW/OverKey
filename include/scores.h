@@ -2,15 +2,21 @@
 #define SCORES_H
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
-#include <map>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
-// 一筆最佳成績
+// 一場遊玩的成績
 struct ScoreRecord {
     // v2 延伸欄位的尺寸常數（kHistBins 需與 PlaySession::kHistBins 相同）
     static constexpr int kCountFields = 5;  // Perfect/Great/Good/Bad/Miss
     static constexpr int kHistBins = 41;
+
+    std::string mapHash;       // 譜面內容雜湊（hashFile）；空 = 舊紀錄尚未對應到譜面
+    std::string path;          // 遊玩當時的譜面路徑（僅供參考與舊紀錄遷移）
+    std::int64_t playedAt = 0; // unix 秒；0 = 舊紀錄無此資料
 
     int score = 0;
     double accuracy = 0.0;   // 0..100
@@ -35,22 +41,36 @@ struct ScoreRecord {
     }
 };
 
-// 每譜面（以 .osu 路徑為 key）最佳成績的存檔；純邏輯，無 raylib 依賴。
+// 所有遊玩紀錄的存檔。以譜面內容雜湊辨識譜面，因此搬移或改名資料夾不影響成績。
 class ScoreBook {
 public:
     explicit ScoreBook(std::filesystem::path file);  // 建構時載入
 
-    // 取得某譜面最佳；無紀錄回傳 valid=false 的預設值
-    ScoreRecord best(const std::string& key) const;
+    // 把舊版以路徑為 key 的紀錄對應到譜面雜湊（掃描譜面時逐張呼叫，之後需 saveIfMigrated）
+    void adopt(const std::string& path, const std::string& mapHash);
+    void saveIfMigrated();
 
-    // 若分數高於現有則更新並存檔；回傳是否刷新紀錄
-    bool submit(const std::string& key, const ScoreRecord& r);
+    // 該譜面分數最高的一場；無紀錄回傳 valid=false 的預設值
+    ScoreRecord best(const std::string& mapHash) const;
+    std::vector<ScoreRecord> history(const std::string& mapHash) const;  // 由舊到新
 
-    void save() const;
+    // 新增一場並立即寫入檔案；回傳是否刷新該譜面最佳
+    bool add(ScoreRecord r);
+
+    const std::vector<ScoreRecord>& all() const { return records_; }
 
 private:
+    void save() const;
+
     std::filesystem::path file_;
-    std::map<std::string, ScoreRecord> records_;
+    std::vector<ScoreRecord> records_;  // 依寫入順序（舊到新）
+    std::unordered_map<std::string, std::vector<std::size_t>> byHash_;
+    std::unordered_map<std::string, std::vector<std::size_t>> unmatched_;  // key = 路徑
+    bool migrated_ = false;
+    bool legacyFile_ = false;  // 讀到舊格式：首次改寫前先留備份
 };
+
+// 檔案內容的雜湊（FNV-1a 64，16 位十六進位）；讀不到檔案回傳空字串
+std::string hashFile(const std::filesystem::path& file);
 
 #endif

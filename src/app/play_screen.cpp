@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <deque>
 #include <optional>
 #include <string>
@@ -116,8 +117,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     Beatmap map = loadBeatmap(entry.path);
     if (map.notes.empty()) return;
 
-    const std::string scoreKey = entry.path.string();
-    const ScoreRecord prevBest = scores.best(scoreKey);
+    ScoreRecord prevBest = scores.best(entry.hash);
     bool recorded = false;  // 是否已提交本局成績
 
     PlaySession session(map.notes);
@@ -220,6 +220,10 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
         session = PlaySession(map.notes);
         errMarks.clear();                  // 清空命中誤差條刻度
         rating.reset();
+        if (recorded) {  // 剛打完這局已入帳，重試是新的一場
+            recorded = false;
+            prevBest = scores.best(entry.hash);
+        }
         clock = SongClock{kLeadInMs};
         clock.setRate(rate);
         musicStarted = false;
@@ -395,8 +399,14 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
             if (session.finished(songTimeMs)) {
                 playing = false;
                 if (!recorded && !rateModded(rate) && !autoPlay) {  // auto/rate mod 局不計入 best
-                    ScoreRecord rec{session.score(), session.accuracy(), session.grade(),
-                                    session.maxCombo(), true};
+                    ScoreRecord rec;
+                    rec.mapHash = entry.hash;
+                    rec.path = entry.path.string();
+                    rec.playedAt = std::time(nullptr);
+                    rec.score = session.score();
+                    rec.accuracy = session.accuracy();
+                    rec.grade = session.grade();
+                    rec.maxCombo = session.maxCombo();
                     rec.counts = {session.count(Judgment::Perfect),
                                   session.count(Judgment::Great),
                                   session.count(Judgment::Good),
@@ -408,7 +418,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                     rec.hist = session.histogram();
                     rec.osuCounts = rating.osuCounts();
                     rec.quaverCounts = rating.quaverCounts();
-                    scores.submit(scoreKey, rec);
+                    scores.add(std::move(rec));
                     recorded = true;
                 }
             }

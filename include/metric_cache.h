@@ -19,6 +19,7 @@
 //   m \t mtime \t size \t flags \t mode \t keyCount \t lengthMs \t noteCount \t
 //     previewTimeMs \t quaverDiff \t osuStar \t title \t artist \t version \t
 //     audio \t background \t path
+//   h \t mtime \t size \t 內容雜湊 \t path（同一 path 的 m 行之後）
 // flags：bit0=有摘要、bit1=有難度；文字欄位寫入時 tab/換行以空白取代。
 class MenuCache {
 public:
@@ -30,6 +31,7 @@ public:
         BeatmapInfo info{};
         double quaverDiff = 0.0;
         double osuStar = 0.0;
+        std::string hash;  // 檔案內容雜湊；空 = 未算
     };
 
     explicit MenuCache(std::filesystem::path file);  // 建構時載入；無檔 → 空快取
@@ -47,10 +49,16 @@ public:
     // 記錄 path 現況（mtime/size）與 m 已具備的指標；檔案變動過會先清掉舊欄位再合併
     void store(const std::filesystem::path& path, const MapMetrics& m);
 
+    // 檔案內容雜湊；快取有效時直接取用，否則讀檔計算並記下
+    std::string hashOf(const std::filesystem::path& path);
+
     bool dirty() const { return dirty_; }
     void save();  // 有變更才整檔重寫（dirty 旗標重置）
 
 private:
+    // path 的快取項；檔案變動過會先清空（nullptr = 檔案不存在）
+    Item* freshItem(const std::filesystem::path& path);
+
     std::filesystem::path file_;
     std::map<std::string, Item> items_;  // key = path.string()（與 ScoreBook 同做法）
     std::string selectedPath_;  // 最後選中的譜面（path 是穩定鍵，背景匯入重排後仍找得回）

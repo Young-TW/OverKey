@@ -49,6 +49,9 @@ and `.qua` formats.
   where you left it without recomputing.
 - **Settings** (persisted to `overkey.cfg`): audio offset, visual offset,
   scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
+- **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
+  under a hash of the map file, so moving or renaming folders loses nothing. Older score
+  files are converted on first launch (the original is kept as `.bak`).
 - **Result screen**: grade, accuracy, per-tier counts, timing-error histogram, and a
   suggested offset for calibration. The full stats are persisted with your best score —
   press `r` on a map you have played to bring that best run's result screen back up.

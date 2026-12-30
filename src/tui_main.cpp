@@ -48,7 +48,7 @@ int main(int argc, char* argv[]) {
     Settings settings = loadSettings(kConfigFile);
     ScoreBook scores{kScoresFile};
     MenuCache cache{kCacheFile};  // 排序狀態 + 已算好的摘要/難度（mtime/size 驗證）
-    std::vector<Entry> entries = scanMaps(mapsDir, cache);
+    std::vector<Entry> entries = scanMaps(mapsDir, cache, scores);
     MapImporter importer{mapsDir};  // 背景解壓 .osz/.qp，選單執行期間增量餵進 entries
     importer.start();
 
@@ -88,7 +88,7 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             if (choice == kMenuResult) {  // 歷史最佳結算回放（選單 r 鍵）
-                const ScoreRecord rec = scores.best(entries[selected].path.string());
+                const ScoreRecord rec = scores.best(entries[selected].hash);
                 if (rec.valid) viewBestResult(term, entries[selected], rec);
                 continue;
             }

@@ -51,6 +51,7 @@ struct CoverResult {
     int cols = 0;     // 實際放置寬（格，等比 fit 後）
     int leftCol = 0;  // 置中後的左緣（0-based）
     fs::path path;
+    int termCols = 0, termRows = 0;  // 版面計算當時的終端尺寸
 };
 
 // 預覽背景圖的背景建構結果（同遊玩：調暗、image id 200、只傳不顯示）
@@ -197,6 +198,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
     std::future<PreviewLoad> pendingLoad; // 背景載入（含 Play+Seek）
     fs::path pendingPath;
     auto selChangedAt = Clock::now();
+    auto resizedAt = Clock::time_point{};
     double previewStart = 0.0;
     int lastSel = selected;
     auto prev = Clock::now();
@@ -206,7 +208,6 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
     int coverRows = 0;    // 封面佔用列數
     std::future<CoverResult> coverLoad;  // 背景解碼中的封面
     fs::path coverPending;
-    const int coverCol = term.cols() / 2 + 2;  // 面板起始欄（1-based）
     const int coverRow = 5;                     // 面板起始列（1-based；避開第 4 列的鍵數篩選指示）
 
     // 譜面預覽（F1，Quaver 式自動播放）狀態
@@ -319,7 +320,14 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         if (canvas.cols() != term.cols() || canvas.rows() != term.rows()) {
             canvas.resize(term.cols(), term.rows());
             pvPlacements.invalidate();
+            // 封面位置與大小取決於終端尺寸：先移除，尺寸穩定後依新版面重放
+            resizedAt = frameStart;
+            canvas.setReserved(0, 0, -1, -1);
+            if (!coverPath.empty()) term.write(kKittyDeleteAll);
+            coverPath.clear();
+            coverRows = 0;
         }
+        const int coverCol = term.cols() / 2 + 2;  // 面板起始欄（1-based）
 
         ingestNewMaps(importer, mapsDir, entries, selected,
                       cache, scores);  // 背景解壓的新譜面即時進清單
@@ -564,7 +572,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         }
 
         // 封面（kitty graphics）：停穩後於背景執行緒解碼（避免阻塞主迴圈）；預覽中暫停
-        if (settled && !previewing) {
+        const bool resizing = frameStart - resizedAt < std::chrono::milliseconds(150);
+        if (settled && !previewing && !resizing) {
             fs::path desired;
             if (!info->info.backgroundFilename.empty()) {
                 const fs::path bg = entries[selected].path.parent_path() / info->info.backgroundFilename;
@@ -583,9 +592,12 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                 coverPending = desired;
                 const int boxCols = std::max(4, term.cols() - coverCol - 1);
                 const int boxRowsMax = std::max(3, (term.rows() - coverRow) / 2);
+                const int termCols = term.cols(), termRows = term.rows();
                 coverLoad = loader.submit([=] {
                     CoverResult r;
                     r.path = desired;
+                    r.termCols = termCols;
+                    r.termRows = termRows;
                     r.seq = buildKittyCover(desired, coverCol, coverRow, boxCols, boxRowsMax,
                                             r.cols, r.rows, r.leftCol);
                     return r;
@@ -597,7 +609,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             coverLoad.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const CoverResult r = coverLoad.get();
             coverPending.clear();
-            if (previewing) {
+            const bool stale = r.termCols != term.cols() || r.termRows != term.rows();
+            if (previewing || stale) {  // 捨棄；正常流程會依目前版面重載
             } else if (!r.seq.empty() && r.rows > 0) {
                 term.write(r.seq);
                 coverPath = r.path;

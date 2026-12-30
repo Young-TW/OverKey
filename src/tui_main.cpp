@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "app/entry.h"
+#include "app/history_screen.h"
 #include "app/menu.h"
 #include "app/play_screen.h"
 #include "app/result_screen.h"
@@ -89,7 +90,11 @@ int main(int argc, char* argv[]) {
             }
             if (choice == kMenuResult) {  // 歷史最佳結算回放（選單 r 鍵）
                 const ScoreRecord rec = scores.best(entries[selected].hash);
-                if (rec.valid) viewBestResult(term, entries[selected], rec);
+                if (rec.valid) viewResult(term, entries[selected], rec);
+                continue;
+            }
+            if (choice == kMenuHistory) {
+                runHistory(term, entries[selected], scores);
                 continue;
             }
             const float prevSpeed = settings.scrollSpeed;

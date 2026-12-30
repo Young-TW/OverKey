@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "play.h"
 #include "tui.h"
@@ -51,6 +52,9 @@ void drawBigText(PixelCanvas& canvas, std::string s, int cx, int cyPx, Rgb color
                  int ny = 8);
 void drawBigDigits(PixelCanvas& canvas, int value, int cx, int cyPx, Rgb color, int nx = 2,
                    int ny = 8);
+
+// 一列高的迷你折線（▁▂▃▄▅▆▇█），高度以輸入的最小～最大值為範圍
+std::string sparkline(const std::vector<double>& values);
 
 int normKey(int k);  // 大寫字母轉小寫
 int laneOf(int code, const int* keys, int keyCount);  // 按鍵對應的軌道，無則 -1

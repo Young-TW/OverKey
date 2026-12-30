@@ -104,7 +104,7 @@ void drawResultScreen(PixelCanvas& canvas, int cols, int rows, const ResultScree
     canvas.putText(cx - 10, rows - 1, "enter / esc to return", kGray);
 }
 
-void viewBestResult(Terminal& term, const Entry& entry, const ScoreRecord& rec) {
+void viewResult(Terminal& term, const Entry& entry, const ScoreRecord& rec) {
     const Beatmap map = loadBeatmap(entry.path);
 
     ResultScreenData rd;

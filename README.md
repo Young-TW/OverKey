@@ -49,6 +49,8 @@ and `.qua` formats.
   where you left it without recomputing.
 - **Settings** (persisted to `overkey.cfg`): audio offset, visual offset,
   scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
+- **Play history**: the song panel shows your recent accuracy trend, and `h` opens every
+  play of a map with an accuracy chart, rating and pp; `Enter` reopens any result screen.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`
   under a hash of the map file, so moving or renaming folders loses nothing. Older score
   files are converted on first launch (the original is kept as `.bak`).
@@ -164,6 +166,7 @@ If your npm blocks install scripts and `require("realm")` fails afterwards, run
 | Key-count filter (in menu) | `4` `5` `6` `7` |
 | Sort/group songs | `s` key, `S` order |
 | View best-run result (in menu) | `r` |
+| Play history (in menu) | `h` |
 | Map preview (in menu) | `F1` or `p`, then `←` `→` seek / `↑` `↓` map / `F1` `p` `Esc` close |
 | Menu navigate | `↑↓` or `j k`, Enter, `q` |
 

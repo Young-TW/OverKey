@@ -449,6 +449,8 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
             if (e.code == 'k' || e.code == kKeyUp) stepSel(-1);
             if (e.code == 'r' && scores.best(entries[selected].hash).valid)
                 return leave(kMenuResult);  // 回放歷史最佳結算
+            if (e.code == 'h' && scores.best(entries[selected].hash).valid)
+                return leave(kMenuHistory);
             if (e.code == 13 || e.code == 32) return leave(selected);
         }
         if (filterDirty) refilter();
@@ -729,7 +731,7 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
         canvas.putText(2, 1, "OVERKEY  (TUI)", kGold);
         canvas.putText(2, 2,
                        searching ? "type to filter   enter play   esc clear"
-                                 : "up/down move   enter play   r best   f1/p preview   / search   "
+                                 : "up/down move   enter play   r best   h history   f1/p preview   / search   "
                                    "s sort (S order)   4-7 keys   m mods   tab settings   q quit",
                        kGray);
         {  // 鍵數篩選指示（右側）：亮金＝顯示、灰＝隱藏
@@ -887,6 +889,25 @@ int runMenu(Terminal& term, std::vector<Entry>& entries, int& selected,
                     canvas.putText(px, y++, buf, kWhite);
                 } else {
                     canvas.putText(px, y++, "not played", kGray);
+                }
+                const std::vector<ScoreRecord> plays = scores.history(entries[selected].hash);
+                if (plays.size() > 1) {  // 最近幾場的準度走勢與紀錄
+                    constexpr std::size_t kTrend = 20, kRecent = 5;
+                    std::vector<double> trend;
+                    for (std::size_t i = plays.size() - std::min(plays.size(), kTrend);
+                         i < plays.size(); ++i)
+                        trend.push_back(plays[i].accuracy);
+                    ++y;
+                    std::snprintf(buf, sizeof(buf), "RECENT  (%zu plays)", plays.size());
+                    canvas.putText(px, y++, buf, kGray);
+                    canvas.putText(px, y++, sparkline(trend), kSky);
+                    for (std::size_t i = 0;
+                         i < std::min(plays.size(), kRecent) && y < term.rows() - 1; ++i) {
+                        const ScoreRecord& r = plays[plays.size() - 1 - i];
+                        canvas.putText(px, y, r.grade, gradeRgb(r.grade.c_str()));
+                        std::snprintf(buf, sizeof(buf), "%6.2f%%  %d", r.accuracy, r.score);
+                        canvas.putText(px + 3, y++, buf, kGray);
+                    }
                 }
             }
         }

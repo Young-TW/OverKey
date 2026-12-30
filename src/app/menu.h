@@ -12,6 +12,7 @@ inline constexpr int kMenuQuit = -1;
 inline constexpr int kMenuSettings = -2;
 inline constexpr int kMenuMods = -3;
 inline constexpr int kMenuResult = -4;  // 回放選取譜面的歷史最佳結算
+inline constexpr int kMenuHistory = -5;  // 選取譜面的所有遊玩紀錄
 
 // 回傳 kMenuQuit=離開、kMenuSettings=設定，否則為選擇的 index；
 // sortKey/sortAsc 由呼叫端持有，跨場次保留排序/分組狀態

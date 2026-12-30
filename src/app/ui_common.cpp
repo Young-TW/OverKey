@@ -1,5 +1,6 @@
 #include "ui_common.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -110,6 +111,17 @@ Rgb gradeRgb(const char* g) {
     if (g[0] == 'A') return {0, 228, 48};
     if (g[0] == 'D') return {230, 41, 55};
     return kSky;
+}
+
+std::string sparkline(const std::vector<double>& values) {
+    if (values.empty()) return "";
+    const auto [lo, hi] = std::minmax_element(values.begin(), values.end());
+    std::string out;
+    for (const double v : values) {
+        const int level = *hi > *lo ? (int)std::lround((v - *lo) / (*hi - *lo) * 7.0) : 3;
+        out += {'\xE2', '\x96', static_cast<char>(0x81 + level)};
+    }
+    return out;
 }
 
 int normKey(int k) { return (k >= 'A' && k <= 'Z') ? k + 32 : k; }

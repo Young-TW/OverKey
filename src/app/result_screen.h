@@ -34,8 +34,8 @@ struct ResultScreenData {
 // 遊玩後結算與選單歷史回放共用的繪製（純繪圖，按鍵由呼叫端處理）
 void drawResultScreen(PixelCanvas& canvas, int cols, int rows, const ResultScreenData& d);
 
-// 選單歷史回放：以存檔的最佳成績重建結算畫面；難度由譜面即時重算（與遊玩後結算同源），
+// 歷史成績：以存檔的紀錄重建結算畫面；難度由譜面即時重算（與遊玩後結算同源），
 // QR/pp 由存檔的原遊戲判定次數計算。enter/esc/q 返回選單。
-void viewBestResult(Terminal& term, const Entry& entry, const ScoreRecord& rec);
+void viewResult(Terminal& term, const Entry& entry, const ScoreRecord& rec);
 
 #endif

@@ -40,6 +40,7 @@ class Screen:
         self.placements = {}  # (id, placement) -> dict(row, col, 其餘參數)
         self.pending = None
         self.x = self.y = 0
+        self.color = (0, 0, 0)  # 目前的背景色
         self.settle_until = 0.0
         self.resize(cols, rows)
 
@@ -47,6 +48,7 @@ class Screen:
         with self.lock:
             self.cols, self.rows = cols, rows
             self.grid = [[" "] * cols for _ in range(rows)]
+            self.background = [[(0, 0, 0)] * cols for _ in range(rows)]
             self.settle_until = time.time() + 0.5  # 舊尺寸的幀可能還在路上
 
     def text(self):
@@ -95,6 +97,12 @@ class Screen:
                 self.y, self.x = int(row) - 1, int(col) - 1
                 if not (0 <= self.y < self.rows and 0 <= self.x < self.cols):
                     self.error(f"cursor outside the screen: row {row} col {col}")
+            if m.group(2) == b"m":
+                bg = re.search(rb"48;2;(\d+);(\d+);(\d+)", m.group(1))
+                if bg:
+                    self.color = tuple(int(v) for v in bg.groups())
+                elif m.group(1) == b"0":
+                    self.color = (0, 0, 0)
             return m.end()
         self.error(f"unexpected escape {b[:4]!r}")
         return 2
@@ -103,6 +111,7 @@ class Screen:
         width = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
         if 0 <= self.y < self.rows and self.x + width <= self.cols:
             self.grid[self.y][self.x] = ch
+            self.background[self.y][self.x] = self.color
             if width == 2:
                 self.grid[self.y][self.x + 1] = ""
         self.x += width
@@ -402,6 +411,13 @@ def check_playfield(s, keys):
             raise AssertionError(f"note outside the playfield {left}..{right}: {p}")
 
 
+def lit_keys(s, keys):
+    """判定線下方亮著的鍵位（軌道編號）。"""
+    left, right = playfield(s, keys)
+    width = (right - left) // keys
+    return {k for k in range(keys) if s.background[s.rows - 2][left + k * width] != (0, 0, 0)}
+
+
 def test_autoplay(game, work):
     game.see("Alpha Song")
     game.press("m", "a", ESC)
@@ -572,6 +588,15 @@ def test_ten_keys(game, work):
     game.wait(lambda s: any(k[0] == 10 for k in s.placements), "a note in lane 10")
     with game.screen.lock:
         check_playfield(game.screen, 10)
+    # 每 100ms 一個單點：鍵位按下時亮起、隨即熄滅，不會越積越多
+    most = 0
+    deadline = time.time() + 1.2
+    while time.time() < deadline:
+        with game.screen.lock:
+            most = max(most, len(lit_keys(game.screen, 10)))
+        time.sleep(0.005)
+    if not 1 <= most <= 2:
+        raise AssertionError(f"{most} keys lit at once")
     game.see("RESULT")
     game.see("100.00%")
     game.press(ENTER)

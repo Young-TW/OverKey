@@ -36,6 +36,7 @@ constexpr double kSkipLeadMs = 2000.0;  // 跳過前奏後落在第一個音符�
 constexpr double kMinIntroMs = 3000.0;  // 前奏長於此才可跳過
 constexpr double kLeadInMs = 2000.0;
 constexpr double kLoopGapMs = 500.0;    // 練習段落結束到重新開始的間隔
+constexpr double kAutoTapMs = 80.0;     // 自動遊玩時單點按住多久
 constexpr double kFlashDur = 0.18;      // 命中閃光漸淡秒數
 
 struct PreparedMap {
@@ -60,11 +61,24 @@ PreparedMap prepareMap(const Entry& entry, const Mods& mods, const Settings& set
 }
 
 // auto-play 的按鍵：依時間排序，同時刻先放後按
-std::vector<ReplayEvent> autoPlayScript(const Beatmap& map) {
+std::vector<ReplayEvent> autoPlayScript(const Beatmap& map, double rate) {
     std::vector<ReplayEvent> script;
-    for (const ManiaNote& n : map.notes) {
-        script.push_back({static_cast<double>(n.startTime), n.column, true});
-        if (n.endTime > 0) script.push_back({static_cast<double>(n.endTime), n.column, false});
+    std::vector<ManiaNote> notes = map.notes;
+    std::stable_sort(notes.begin(), notes.end(), [](const ManiaNote& a, const ManiaNote& b) {
+        return a.startTime < b.startTime;
+    });
+    std::array<double, kMaxKeys> nextStart;
+    nextStart.fill(1.0e12);
+    for (auto n = notes.rbegin(); n != notes.rend(); ++n) {  // 由後往前，才知道同軌的下一個音符
+        double& next = nextStart[static_cast<std::size_t>(n->column)];
+        script.push_back({static_cast<double>(n->startTime), n->column, true});
+        // 單點也要放開（不影響判定），鍵位才不會一直亮著；趕在同軌下一個音符之前
+        const double release = n->endTime > 0
+                                   ? n->endTime
+                                   : std::min(n->startTime + kAutoTapMs * rate,
+                                              (n->startTime + next) / 2.0);
+        script.push_back({release, n->column, false});
+        next = n->startTime;
     }
     std::stable_sort(script.begin(), script.end(), [](const ReplayEvent& a, const ReplayEvent& b) {
         return a.timeMs != b.timeMs ? a.timeMs < b.timeMs : a.press < b.press;
@@ -254,7 +268,7 @@ void PlayScreen::buildPlayback() {
     if (replay_) {
         script_ = replay_->events;
     } else if (mods_.autoPlay) {
-        script_ = autoPlayScript(map_);
+        script_ = autoPlayScript(map_, rate_);
         const auto& notes = session_.notes();
         for (std::size_t i = 0; i < notes.size(); ++i) {
             autoHits_.push_back({static_cast<double>(notes[i].startTime), i, false});

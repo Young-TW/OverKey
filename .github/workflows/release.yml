@@ -29,7 +29,7 @@ jobs:
         run: cmake --build build -j
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -LE smoke
 
       - name: Package
         run: cd build && cpack
@@ -59,7 +59,7 @@ jobs:
         run: cmake --build build -j
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -LE smoke
 
       - name: Package
         run: cd build && cpack

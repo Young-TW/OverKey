@@ -249,6 +249,7 @@ src/app/                          screens: menu, gameplay, settings, mods, histo
 include/rl_compat.h, src/rl_compat.cpp  raylib-compatible audio/image shim (miniaudio + stb)
 include/raii.h                    RAII wrappers for music/sound resources
 tests/test_core.cpp               unit tests for the logic core
+tests/smoke.py                    runs the game in a virtual terminal
 tools/map-import/                 Node tool: import osu!(lazer) + Quaver libraries into maps/
 ```
 
@@ -263,3 +264,8 @@ tests:
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
+
+`tests/smoke.py` (also run by `ctest` when Python 3 is installed) starts the real game in a
+virtual terminal and checks text and image positions: menu, preview, auto-play, a played
+song with its replay, and window resizing. Run a single one with
+`python3 tests/smoke.py build/overkey-tui test_play`.

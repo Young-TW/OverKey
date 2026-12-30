@@ -147,6 +147,13 @@ add_executable(test_core tests/test_core.cpp src/map.cpp src/scroll.cpp src/play
 target_include_directories(test_core PRIVATE ./include)
 target_link_libraries(test_core PRIVATE Threads::Threads)
 add_test(NAME core COMMAND test_core)
+# 在虛擬終端機裡實際執行遊戲；只要排除可用 ctest -LE smoke
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME smoke COMMAND Python3::Interpreter
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.py $<TARGET_FILE:overkey-tui>)
+    set_tests_properties(smoke PROPERTIES LABELS smoke TIMEOUT 300)
+endif()
 
 # ---- 打包（CPack）----
 set(CPACK_PACKAGE_NAME "OverKey")

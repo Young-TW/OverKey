@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""在虛擬終端機裡實際執行 overkey-tui，檢查畫面文字與圖片位置。
+
+用法：python3 tests/smoke.py build/overkey-tui
+只用標準函式庫。每個測試都在獨立的暫存目錄執行，不會碰到使用者的設定與成績。
+"""
+import fcntl
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+import unicodedata
+import wave
+import zlib
+
+CELL_W, CELL_H = 10, 20
+UP, DOWN, RIGHT, LEFT = "A", "B", "C", "D"
+ENTER, ESC, TAB, SPACE = 13, 27, 9, 32
+BACKGROUND_ID = 200
+
+
+class Screen:
+    """只解析 OverKey 會送出的序列：游標定位、文字、kitty 圖片。"""
+
+    def __init__(self, cols, rows):
+        self.lock = threading.RLock()
+        self.buf = b""
+        self.errors = []
+        self.images = {}      # id -> 已傳完
+        self.placements = {}  # (id, placement) -> dict(row, col, 其餘參數)
+        self.pending = None
+        self.x = self.y = 0
+        self.settle_until = 0.0
+        self.resize(cols, rows)
+
+    def resize(self, cols, rows):
+        with self.lock:
+            self.cols, self.rows = cols, rows
+            self.grid = [[" "] * cols for _ in range(rows)]
+            self.settle_until = time.time() + 0.5  # 舊尺寸的幀可能還在路上
+
+    def text(self):
+        with self.lock:
+            return "\n".join("".join(r) for r in self.grid)
+
+    def row(self, y):
+        with self.lock:
+            return "".join(self.grid[y])
+
+    def error(self, message):
+        if time.time() > self.settle_until and len(self.errors) < 20:
+            self.errors.append(message)
+
+    def feed(self, data):
+        with self.lock:
+            self.buf += data
+            while self.buf:
+                used = self.step()
+                if used == 0:
+                    break
+                self.buf = self.buf[used:]
+
+    def step(self):
+        b = self.buf
+        if b[0] != 0x1B:
+            n = 1 if b[0] < 0x80 else 2 if b[0] < 0xE0 else 3 if b[0] < 0xF0 else 4
+            if len(b) < n:
+                return 0
+            self.put(b[:n].decode("utf-8", "replace"))
+            return n
+        if len(b) < 2:
+            return 0
+        if b[1:2] == b"_":
+            end = b.find(b"\x1b\\")
+            if end < 0:
+                return 0
+            self.graphics(b[3:end].decode("ascii"))
+            return end + 2
+        if b[1:2] == b"[":
+            m = re.match(rb"\x1b\[([0-9;:?<>=]*)([@-~])", b)
+            if not m:
+                return 0
+            if m.group(2) == b"H":
+                row, col = (m.group(1).decode() or "1;1").split(";")
+                self.y, self.x = int(row) - 1, int(col) - 1
+                if not (0 <= self.y < self.rows and 0 <= self.x < self.cols):
+                    self.error(f"cursor outside the screen: row {row} col {col}")
+            return m.end()
+        self.error(f"unexpected escape {b[:4]!r}")
+        return 2
+
+    def put(self, ch):
+        width = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        if 0 <= self.y < self.rows and self.x + width <= self.cols:
+            self.grid[self.y][self.x] = ch
+            if width == 2:
+                self.grid[self.y][self.x + 1] = ""
+        self.x += width
+
+    def graphics(self, body):
+        control, _, _ = body.partition(";")
+        p = dict(kv.split("=", 1) for kv in control.split(",") if kv)
+        if self.pending is not None and "a" not in p:  # 分塊傳輸的後續
+            p = {**self.pending, "m": p.get("m", "0")}
+        action = p.get("a", "t")
+        if action == "d":
+            if p["d"] == "A":
+                self.images.clear()
+                self.placements.clear()
+            elif p["d"] == "a":
+                self.placements.clear()
+            else:
+                self.placements.pop((int(p["i"]), int(p["p"])), None)
+            return
+        image = int(p.get("i", 0))
+        if action in "tT":
+            self.pending = p if p.get("m") == "1" else None
+            if self.pending is None:
+                self.images[image] = True
+                if action == "T":
+                    self.place(image, 0, p)
+            return
+        if image not in self.images:
+            self.error(f"placing image {image} before it was sent")
+        self.place(image, int(p.get("p", 0)), p)
+
+    def place(self, image, placement, p):
+        item = {k: int(v) for k, v in p.items() if v.lstrip("-").isdigit()}
+        item.update(row=self.y, col=self.x)
+        width = item.get("c") or -(-item.get("w", CELL_W) // CELL_W)
+        if self.y < 0 or self.x < 0 or self.x + width > self.cols:
+            self.error(f"image {image} outside the screen: {item}")
+        self.placements[(image, placement)] = item
+
+
+class Game:
+    def __init__(self, binary, workdir, cols=120, rows=40):
+        self.screen = Screen(cols, rows)
+        self.master, slave = pty.openpty()
+        self.set_size(cols, rows)
+        self.stderr = open(os.path.join(workdir, "stderr.txt"), "wb")
+        self.proc = subprocess.Popen(
+            [binary], cwd=workdir, stdin=slave, stdout=slave, stderr=self.stderr,
+            start_new_session=True)
+        os.close(slave)
+        self.alive = True
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+
+    def read(self):
+        while self.alive:
+            if not select.select([self.master], [], [], 0.05)[0]:
+                continue
+            try:
+                data = os.read(self.master, 1 << 16)
+            except OSError:
+                return
+            if not data:
+                return
+            self.screen.feed(data)
+
+    def set_size(self, cols, rows):
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", rows, cols, cols * CELL_W, rows * CELL_H))
+
+    def resize(self, cols, rows):
+        self.screen.resize(cols, rows)
+        self.set_size(cols, rows)
+
+    def send(self, key, event):
+        if key in (UP, DOWN, LEFT, RIGHT):
+            seq = f"\x1b[1;1:{event}{key}"
+        elif isinstance(key, int):
+            seq = f"\x1b[{key};1:{event}u"
+        elif key.isupper():
+            seq = f"\x1b[{ord(key.lower())}:{ord(key)};2:{event}u"
+        elif key == "?":
+            seq = f"\x1b[47:63;2:{event}u"
+        else:
+            seq = f"\x1b[{ord(key)};1:{event}u"
+        os.write(self.master, seq.encode())
+
+    def press(self, *keys):
+        for key in keys:
+            self.send(key, 1)
+            self.send(key, 3)
+            time.sleep(0.03)
+
+    def wait(self, condition, what, timeout=10.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                raise AssertionError(f"exited with {self.proc.returncode} waiting for {what}")
+            with self.screen.lock:
+                if condition(self.screen):
+                    return
+            time.sleep(0.02)
+        raise AssertionError(f"timed out waiting for {what}\n{self.screen.text()}\n"
+                             f"placements: {self.screen.placements}")
+
+    def see(self, text, timeout=10.0):
+        self.wait(lambda s: text in s.text(), repr(text), timeout)
+
+    def gone(self, text, timeout=10.0):
+        self.wait(lambda s: text not in s.text(), f"{text!r} to disappear", timeout)
+
+    def quit(self):
+        self.press("q")
+        try:
+            code = self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"did not quit\n{self.screen.text()}")
+        if code != 0:
+            raise AssertionError(f"exit code {code}")
+        if self.screen.errors:
+            raise AssertionError("\n".join(self.screen.errors))
+
+    def close(self):
+        if self.proc.poll() is None:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+            self.proc.wait()
+        self.alive = False
+        self.reader.join()
+        os.close(self.master)
+        self.stderr.close()
+
+
+# ---- 測試資料 ----
+
+def write_png(path, width, height):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+    rows = b"".join(b"\0" + bytes((x * 255 // width, y * 255 // height, 128)[i]
+                                  for x in range(width) for i in range(3))
+                    for y in range(height))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" +
+                chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def write_wav(path, seconds):
+    with wave.open(path, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(22050)
+        f.writeframes(b"\0\0" * int(22050 * seconds))
+
+
+def write_map(folder, title, keys, notes, version="Normal", audio=True, background=True):
+    os.makedirs(folder, exist_ok=True)
+    if background:
+        write_png(os.path.join(folder, "bg.png"), 160, 90)
+    if audio:
+        write_wav(os.path.join(folder, "audio.wav"), 12)
+    lines = ["osu file format v14", "", "[General]",
+             "AudioFilename: " + ("audio.wav" if audio else ""), "Mode: 3", "PreviewTime: 0", "",
+             "[Metadata]", f"Title:{title}", "Artist:Smoke", f"Version:{version}", "",
+             "[Difficulty]", f"CircleSize:{keys}", "OverallDifficulty:7", "", "[Events]"]
+    if background:
+        lines.append('0,0,"bg.png",0,0')
+    lines += ["", "[TimingPoints]", "0,500,4,1,0,60,1,0", "", "[HitObjects]"]
+    for lane, start, end in notes:
+        x = (lane * 512 + 256) // keys
+        lines.append(f"{x},192,{start},{128 if end else 1},0,{f'{end}:' if end else ''}0:0:0:0:")
+    with open(os.path.join(folder, f"{version}.osu"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+SETTINGS = {"musicVolume": 0, "effectVolume": 0, "noteShape": 2, "scrollSpeed": 1}
+
+
+def make_workdir(root, **settings):
+    work = tempfile.mkdtemp(dir=root)
+    write_map(os.path.join(work, "maps", "alpha"), "Alpha Song", 4,
+              [(i % 4, 500 + i * 200, 800 + i * 200 if i % 5 == 0 else 0) for i in range(12)])
+    write_map(os.path.join(work, "maps", "beta"), "Beta Song", 7,
+              [(i % 7, 500 + i * 150, 0) for i in range(14)], audio=False, background=False)
+    with open(os.path.join(work, "overkey.cfg"), "w") as f:
+        for key, value in {**SETTINGS, **settings}.items():
+            f.write(f"{key}={value}\n")
+    return work
+
+
+# ---- 測試 ----
+
+def has_cover(s):
+    return (0, 0) in s.placements
+
+
+def in_panel(s):
+    """封面須完整落在右側面板內。"""
+    p = s.placements.get((0, 0))
+    return p is not None and p["col"] >= s.cols // 2 and p["row"] >= 4 and \
+        p["col"] + p["c"] <= s.cols and p["row"] + p["r"] <= s.rows
+
+
+def test_menu(game, work):
+    game.see("Alpha Song")
+    game.see("Beta Song")
+    game.wait(in_panel, "the cover inside the panel")
+    game.press(DOWN)
+    game.wait(lambda s: not has_cover(s), "the cover to go away on a map without one")
+    game.press(UP)
+    game.wait(in_panel, "the cover to come back")
+    for cols, rows in ((90, 30), (60, 20), (150, 45)):
+        game.resize(cols, rows)
+        time.sleep(0.6)
+        game.see("OVERKEY")
+        game.wait(in_panel, f"the cover at {cols}x{rows}")
+    game.quit()
+
+
+def test_menu_hints(game, work):
+    game.resize(70, 24)
+    time.sleep(0.6)
+    game.see("? all keys")
+    game.see("q quit")
+    game.wait(in_panel, "the cover")
+    game.press("?")
+    game.see("KEYS")
+    game.wait(lambda s: not s.placements, "the cover to be hidden by the key list")
+    for _ in range(40):
+        game.press(DOWN)
+    game.see("grade>=A")
+    game.press(ESC)
+    game.see("OVERKEY")
+    game.wait(in_panel, "the cover after closing the key list")
+    game.quit()
+
+
+def notes_on_screen(s):
+    return {k: p for k, p in s.placements.items() if 1 <= k[0] <= 7}
+
+
+def test_preview(game, work):
+    game.wait(in_panel, "the cover")
+    game.press("p")
+    game.see("MAP PREVIEW")
+    game.wait(lambda s: notes_on_screen(s), "round notes in the preview")
+    game.wait(lambda s: (BACKGROUND_ID, 1) in s.placements, "the preview background")
+    game.resize(100, 30)
+    game.wait(lambda s: notes_on_screen(s), "round notes after resizing the preview")
+    game.press("p")
+    game.see("OVERKEY")
+    game.wait(in_panel, "the cover after closing the preview")
+    game.wait(lambda s: not notes_on_screen(s), "preview notes to be removed")
+    game.quit()
+
+
+def test_preview_mods(game, work):
+    """Hidden：預覽標示 Mods，且音符不進入判定線附近的遮蔽區。"""
+    game.see("Alpha Song")
+    game.press("m", DOWN, DOWN, DOWN, DOWN, ENTER, UP, ENTER, ESC)
+    game.see("MODS NLN HD")
+    game.press("p")
+    game.see("MODS NLN HD")
+    game.wait(lambda s: notes_on_screen(s), "round notes in the preview")
+    judge = game.screen.rows - 3 - 3
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        with game.screen.lock:
+            low = max((p["row"] for p in notes_on_screen(game.screen).values()), default=0)
+        if low > judge * 0.55:
+            raise AssertionError(f"hidden note drawn at row {low}, judgment line {judge}")
+        time.sleep(0.01)
+    game.press("p", "q")
+    game.proc.wait(10)
+
+
+def playfield(s, keys, lane_width=12):
+    """軌道左緣與右緣（格），公式同 laneCellsFor。"""
+    lane = max(2, min((s.cols - 4) // keys, lane_width))
+    left = (s.cols - lane * keys) // 2
+    return left, left + lane * keys
+
+
+def check_playfield(s, keys):
+    left, right = playfield(s, keys)
+    for (image, placement), p in s.placements.items():
+        if image == BACKGROUND_ID:
+            inside = p["col"] + p["c"] <= left or p["col"] >= right
+            if not inside:
+                raise AssertionError(f"background covers the playfield {left}..{right}: {p}")
+        elif not left <= p["col"] < right:
+            raise AssertionError(f"note outside the playfield {left}..{right}: {p}")
+
+
+def test_autoplay(game, work):
+    game.see("Alpha Song")
+    game.press("m", "a", ESC)
+    game.see("MODS AUTO")
+    game.press(ENTER)
+    game.see("SCORE")
+    game.see("AUTO")
+    for cols, rows in ((120, 40), (80, 24), (140, 45)):
+        game.resize(cols, rows)
+        time.sleep(0.6)
+        game.wait(lambda s: notes_on_screen(s) and (BACKGROUND_ID, 1) in s.placements,
+                  f"notes and background at {cols}x{rows}")
+        with game.screen.lock:
+            check_playfield(game.screen, 4)
+    game.see("RESULT")
+    game.see("100.00%")
+    game.see("MISS     0")
+    game.press(ENTER)
+    game.see("OVERKEY")
+    game.wait(in_panel, "the cover after playing")
+    game.quit()
+    if os.path.exists(os.path.join(work, "overkey-scores.txt")):
+        raise AssertionError("auto-play was recorded as a score")
+
+
+def test_play(game, work):
+    """實際按鍵遊玩：暫停、重試、成績與重播存檔、觀看重播。"""
+    game.see("Alpha Song")
+    game.press(DOWN)
+    game.wait(lambda s: "> " in s.row(6) and "Beta" in s.row(6), "Beta Song to be selected")
+    game.press(ENTER)
+    game.see("SCORE")
+    game.press(ESC)
+    game.see("PAUSED")
+    game.press(ESC)
+    game.gone("PAUSED")
+    game.press("`")
+    deadline = time.time() + 20
+    while "RESULT" not in game.screen.text() and time.time() < deadline:
+        game.press(*"sdfjkl")  # 不按空白鍵：它同時會關閉結算畫面
+    game.see("RESULT")
+    game.press(ENTER)
+    game.see("OVERKEY")
+    replays = os.listdir(os.path.join(work, "replays"))
+    if len(replays) != 1:
+        raise AssertionError(f"expected one replay, found {replays}")
+    game.press("h")
+    game.see("HISTORY")
+    game.press("w")
+    game.see("REPLAY")
+    game.see("RESULT", 20)
+    game.press(ENTER)
+    game.see("HISTORY")
+    game.press(ESC)
+    game.see("OVERKEY")
+    game.quit()
+
+
+TESTS = [test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
+
+
+def main():
+    binary = os.path.abspath(sys.argv[1])
+    wanted = sys.argv[2:]
+    root = tempfile.mkdtemp(prefix="overkey-smoke-")
+    failed = 0
+    try:
+        for test in TESTS:
+            name = test.__name__
+            if wanted and name not in wanted:
+                continue
+            work = make_workdir(root, **getattr(test, "settings", {}))
+            game = Game(binary, work)
+            started = time.time()
+            try:
+                test(game, work)
+                print(f"ok    {name}  ({time.time() - started:.1f}s)", flush=True)
+            except AssertionError as e:
+                failed += 1
+                print(f"FAIL  {name}\n{e}", flush=True)
+                if game.screen.errors:
+                    print("\n".join(game.screen.errors))
+            finally:
+                game.close()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

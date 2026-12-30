@@ -7,10 +7,9 @@
 namespace {
 
 // 五級判定：依 |誤差| 由嚴到鬆，超過最後一級即 Miss
-constexpr double kWindowMs[] = {35.0, 65.0, 95.0, 125.0};  // Perfect/Great/Good/Bad
 constexpr Judgment kTiers[] = {Judgment::Perfect, Judgment::Great, Judgment::Good,
                                Judgment::Bad};
-constexpr double kHitWindowMs = 125.0;                       // 最大判定視窗
+constexpr double kHitWindowMs = PlaySession::kWindowMs.back();  // 最大判定視窗
 constexpr int kPoints[] = {0, 300, 200, 100, 50, 0};        // 對應 Judgment 列舉
 constexpr double kEndPadMs = 1500.0;                        // 最後音符後到結算的餘量
 constexpr double kMaxBackwardAlignMs = 500.0;               // 音訊錨點允許的回拉上限
@@ -67,7 +66,7 @@ double SongClock::slew(double errMs, double frameDeltaMs) {
 }
 
 PlaySession::PlaySession(std::vector<ManiaNote> notes, PlayRules rules)
-    : rules_(rules), hitWindowMs_(kHitWindowMs * rules.rate), notes_(std::move(notes)), state_(notes_.size(), NoteState::Idle) {
+    : rules_(rules), hitWindowMs_(kHitWindowMs * rules.rate * rules.windowScale), notes_(std::move(notes)), state_(notes_.size(), NoteState::Idle) {
     std::stable_sort(notes_.begin(), notes_.end(), [](const ManiaNote& a, const ManiaNote& b) {
         return a.startTime < b.startTime;
     });
@@ -166,7 +165,7 @@ std::vector<PlaySession::HitEvent> PlaySession::drainEvents() {
 
 Judgment PlaySession::judgeByError(double absErrMs) const {
     for (int i = 0; i < 4; ++i) {
-        if (absErrMs <= kWindowMs[i] * rules_.rate) return kTiers[i];
+        if (absErrMs <= kWindowMs[i] * rules_.rate * rules_.windowScale) return kTiers[i];
     }
     return Judgment::Miss;
 }

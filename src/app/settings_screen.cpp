@@ -158,7 +158,7 @@ void runModMenu(Terminal& term, Mods& mods) {
     struct Item {
         const char* name;
         const char* help;
-        bool* flag;  // nullptr = 倍率
+        bool* flag;  // nullptr = 非開關項目
     };
     const Item items[] = {
         {"Rate", "song speed and pitch, 0.50x - 2.00x", nullptr},
@@ -166,9 +166,12 @@ void runModMenu(Terminal& term, Mods& mods) {
         {"Random", "shuffle the lanes, different every play", &mods.random},
         {"No LN", "turn long notes into taps (ranked separately)", &mods.noLongNotes},
         {"Hidden", "notes vanish before the judgment line", &mods.hidden},
+        {"Judgment", "hit window size (ranked separately; pp and rating unaffected)", nullptr},
         {"Auto-play", "watch a perfect play, not recorded", &mods.autoPlay},
     };
     constexpr int kItems = static_cast<int>(std::size(items));
+    constexpr int kJudgeItem = 5;
+    constexpr const char* kJudgeNames[] = {"EASY", "NORMAL", "HARD"};
 
     PixelCanvas canvas(term.cols(), term.rows());
     std::string out;
@@ -190,7 +193,10 @@ void runModMenu(Terminal& term, Mods& mods) {
                             : (e.code == kKeyLeft || e.code == 'h') ? -1
                                                                     : 0;
             bool* flag = items[selected].flag;
-            if (!flag) mods.stepRate(dir);
+            if (selected == 0) mods.stepRate(dir);
+            else if (selected == kJudgeItem)
+                mods.judge = static_cast<JudgeLevel>(
+                    std::clamp(static_cast<int>(mods.judge) + dir, 0, 2));
             else if (dir != 0 || e.code == 13 || e.code == 32) *flag = !*flag;
         }
 
@@ -201,8 +207,12 @@ void runModMenu(Terminal& term, Mods& mods) {
             const int y = 3 + i;
             char value[16];
             if (it.flag) std::snprintf(value, sizeof(value), "%s", *it.flag ? "ON" : "OFF");
+            else if (i == kJudgeItem)
+                std::snprintf(value, sizeof(value), "%s", kJudgeNames[static_cast<int>(mods.judge)]);
             else std::snprintf(value, sizeof(value), "%.2fx", mods.rate());
-            const bool on = it.flag ? *it.flag : mods.rateChanged();
+            const bool on = it.flag ? *it.flag
+                                    : (i == kJudgeItem ? mods.judge != JudgeLevel::Normal
+                                                       : mods.rateChanged());
             const bool sel = i == selected;
             canvas.putText(4, y, (sel ? "> " : "  ") + std::string(it.name), sel ? kWhite : kGray);
             canvas.putText(20, y, value, on ? kGold : (sel ? kWhite : kGray));

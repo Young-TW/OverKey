@@ -55,6 +55,7 @@ private:
 // 一局的判定規則
 struct PlayRules {
     double rate = 1.0;  // 播放倍率；判定窗隨之放大，使實際毫秒數不變
+    double windowScale = 1.0;  // 判定難度：> 1 較寬鬆
 };
 
 // 一局遊玩的純邏輯：音符狀態、判定、計分、統計。
@@ -63,6 +64,8 @@ class PlaySession {
 public:
     static constexpr int kCols = 7;
     static constexpr int kHistBins = 41;
+    // Perfect / Great / Good / Bad 的判定窗（標準難度，實際毫秒）
+    static constexpr std::array<double, 4> kWindowMs{35.0, 65.0, 95.0, 125.0};
 
     struct HitEvent {
         int lane;

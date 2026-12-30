@@ -207,6 +207,27 @@ void testRateWindows() {
     const auto ev = s.drainEvents();
     CHECK(ev.size() == 2 && ev[0].judgment == Judgment::Perfect && ev[0].errMs == 30.0);
     CHECK(ev[1].judgment == Judgment::Bad && s.meanErrorMs() == 75.0);
+    CHECK(s.histogram()[25] == 1);  // 直方圖同樣以實際毫秒計（30ms → 第 25 格）
+}
+
+void testJudgeLevels() {
+    std::printf("judge levels\n");
+    auto judgeAt = [](JudgeLevel level, double t) {
+        Mods m;
+        m.judge = level;
+        PlaySession s({{0, 1000, -1}}, m.playRules());
+        s.press(0, t);
+        const auto ev = s.drainEvents();
+        return ev.empty() ? Judgment::None : ev[0].judgment;
+    };
+    CHECK(judgeAt(JudgeLevel::Easy, 1045) == Judgment::Perfect);
+    CHECK(judgeAt(JudgeLevel::Normal, 1045) == Judgment::Great);
+    CHECK(judgeAt(JudgeLevel::Hard, 1030) == Judgment::Great);
+    CHECK(judgeAt(JudgeLevel::Easy, 1170) == Judgment::Bad);
+    CHECK(judgeAt(JudgeLevel::Hard, 1100) == Judgment::None);
+    Mods m;
+    m.judge = JudgeLevel::Hard;
+    CHECK(m.label() == "HARD");
 }
 
 void testScoringAndMiss() {
@@ -960,6 +981,7 @@ int main() {
     testJudgmentTiers();
     testHitEventError();
     testRateWindows();
+    testJudgeLevels();
     testScoringAndMiss();
     testLongNote();
     testSongClock();

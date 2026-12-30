@@ -51,6 +51,8 @@ and `.qua` formats.
   scroll speed, music/effect volume, per-lane keybinds for 4K, 5K, 6K and 7K.
 - **Play history**: the song panel shows your recent accuracy trend, and `h` opens every
   play of a map with an accuracy chart, rating and pp; `Enter` reopens any result screen.
+- **Judgment level** Easy / Normal / Hard (in the mod menu): widens or narrows OverKey's own
+  hit windows. Each level keeps its own best; pp and rating are not affected.
 - **Mods** (`m`): song rate 0.5x–2.0x, Mirror, Random, No LN, Hidden and Auto-play. Rates
   and No LN are rated for what they are and keep separate bests; Auto-play is not recorded.
 - **Scores follow the map, not the folder**: every play is kept in `overkey-scores.txt`

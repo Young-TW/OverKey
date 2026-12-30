@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -40,6 +41,8 @@ Settings loadSettings(const std::filesystem::path& file) {
                 s.effectVolume = std::stof(val);
             } else if (key == "noteScale") {
                 s.noteScale = std::stof(val);
+            } else if (key == "judgeLevel") {
+                s.judgeLevel = std::clamp(std::stoi(val), 0, 2);
             } else if (key == "noteShape") {
                 s.noteShape = std::stoi(val);
             } else if (key == "roundNotes") {  // 舊版相容
@@ -89,6 +92,7 @@ void saveSettings(const Settings& s, const std::filesystem::path& file) {
     out << "musicVolume=" << s.musicVolume << "\n";
     out << "effectVolume=" << s.effectVolume << "\n";
     out << "noteScale=" << s.noteScale << "\n";
+    out << "judgeLevel=" << s.judgeLevel << "\n";
     out << "noteShape=" << s.noteShape << "\n";
     out << "keys=";
     for (int i = 0; i < 7; ++i) out << (i ? "," : "") << s.keys[i];

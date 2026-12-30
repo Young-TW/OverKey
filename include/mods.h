@@ -4,9 +4,12 @@
 #include <string>
 
 #include "map.h"
+#include "play.h"
 #include "scores.h"
 
-// 本次遊玩的修改項目（不存檔，每次啟動恢復預設）
+enum class JudgeLevel { Easy, Normal, Hard };
+
+// 本次遊玩的修改項目。judge 會存進設定檔，其餘每次啟動恢復預設
 struct Mods {
     static constexpr double kRateMin = 0.5;
     static constexpr double kRateMax = 2.0;
@@ -17,6 +20,7 @@ struct Mods {
     bool random = false;    // 隨機重排軌道
     bool noLongNotes = false;
     bool hidden = false;    // 音符接近判定線前消失
+    JudgeLevel judge = JudgeLevel::Normal;  // OverKey 自身的判定窗；不影響 pp / rating
 
     double rate() const { return ratePercent / 100.0; }
     bool rateChanged() const { return ratePercent != 100; }
@@ -24,6 +28,7 @@ struct Mods {
 
     Beatmap apply(const Beatmap& map, unsigned seed) const;  // seed 決定隨機軌道排列
 
+    PlayRules playRules() const;
     ScoreGroup scoreGroup() const;
     std::string displayTags() const;  // 不影響計分的項目，例如 "MR HD"
     std::string label() const;        // 全部標籤，例如 "1.50x NLN MR"；無修改時為空

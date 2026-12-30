@@ -33,7 +33,6 @@ constexpr double kLeadInMs = 2000.0;
 
 // osu 風垂直命中誤差條（譜面右側，上 = 早 / 下 = 晚）：中線 0ms，
 // 判定視窗分段著色，每次命中留下漸淡刻度，左側白短槓為近期平均誤差。
-constexpr double kErrWindowMs = 125.0;    // 對齊 core 的 kHitWindowMs
 constexpr double kErrMarkFade = 2.0;      // 刻度停留漸淡秒數
 constexpr std::size_t kMaxErrMarks = 24;  // 同時保留的命中刻度上限
 
@@ -44,7 +43,9 @@ struct ErrMark {
 };
 
 void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
-                    Clock::time_point frameNow, int originCol, int playCells) {
+                    Clock::time_point frameNow, int originCol, int playCells,
+                    double windowScale) {
+    const double windowMs = PlaySession::kWindowMs.back() * windowScale;
     const int cols = canvas.cols();
     const int pxH = canvas.pxH();
     const int margin = cols - (originCol + playCells);  // 右側留白格數
@@ -54,24 +55,16 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
     const int cy = pxH / 2;
     const int halfH = pxH / 2 - 8;
     if (halfH <= 8) return;  // 終端機太矮就不畫
-    const double pxPerMs = halfH / kErrWindowMs;
+    const double pxPerMs = halfH / windowMs;
 
     // 判定視窗分段：由中心向外 Perfect→Bad，上下鏡像
-    struct Band {
-        double edgeMs;
-        Judgment j;
-    };
-    static constexpr Band kBands[] = {
-        {35.0, Judgment::Perfect},
-        {65.0, Judgment::Great},
-        {95.0, Judgment::Good},
-        {125.0, Judgment::Bad},
-    };
     double prevEdge = 0.0;
-    for (const Band& b : kBands) {
-        const int yEdge = (int)std::lround(b.edgeMs * pxPerMs);
+    for (std::size_t i = 0; i < PlaySession::kWindowMs.size(); ++i) {
+        const double edgeMs = PlaySession::kWindowMs[i] * windowScale;
+        const Judgment tier = static_cast<Judgment>(static_cast<int>(Judgment::Perfect) + i);
+        const int yEdge = (int)std::lround(edgeMs * pxPerMs);
         const int yPrev = (int)std::lround(prevEdge * pxPerMs);
-        const Rgb c = fadeToBg(judgeRgb(b.j), 0.45f);  // 分段帶：淡色
+        const Rgb c = fadeToBg(judgeRgb(tier), 0.45f);  // 分段帶：淡色
         canvas.fillRect(barCx, cy - yEdge, barCx, cy - yPrev - 1, c);   // 上（early）
         canvas.fillRect(barCx, cy + yPrev + 1, barCx, cy + yEdge, c);   // 下（late）
         // 分段邊界刻度
@@ -79,7 +72,7 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
                         cy - yEdge, kGray);
         canvas.fillRect(barCx - (wide ? 1 : 0), cy + yEdge, barCx + (wide ? 1 : 0),
                         cy + yEdge, kGray);
-        prevEdge = b.edgeMs;
+        prevEdge = edgeMs;
     }
     // 0ms 中線
     canvas.fillRect(barCx - (wide ? 1 : 0), cy, barCx + (wide ? 1 : 0), cy, kWhite);
@@ -91,7 +84,7 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
         const double dt = std::chrono::duration<double>(frameNow - m.t).count();
         if (dt < 0.0 || dt >= kErrMarkFade) continue;
         const float a = static_cast<float>(1.0 - dt / kErrMarkFade);
-        const double e = std::clamp(m.errMs, -kErrWindowMs, kErrWindowMs);
+        const double e = std::clamp(m.errMs, -windowMs, windowMs);
         const int y = cy + (int)std::lround(e * pxPerMs);
         canvas.fillRect(barCx - (wide ? 1 : 0), y - 1, barCx + (wide ? 1 : 0), y,
                         fadeToBg(judgeRgb(m.j), a));
@@ -100,7 +93,7 @@ void drawErrorMeter(PixelCanvas& canvas, const std::deque<ErrMark>& marks,
     }
     // 近期平均誤差（左側白短槓；不伸進軌道）
     if (wide && visN > 0) {
-        const double mean = std::clamp(visSum / visN, -kErrWindowMs, kErrWindowMs);
+        const double mean = std::clamp(visSum / visN, -windowMs, windowMs);
         const int y = cy + (int)std::lround(mean * pxPerMs);
         const int dashCol = std::max(barCx - 3, originCol + playCells);
         canvas.fillRect(dashCol, y, dashCol, y, kWhite);
@@ -125,7 +118,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
     ScoreRecord prevBest = scores.best(entry.hash, group);
     bool recorded = false;  // 是否已提交本局成績
 
-    const PlayRules rules{rate};
+    const PlayRules rules = mods.playRules();
     PlaySession session(map.notes, rules);
     RatingTracker rating{map, rate, applyRules(original, group)};  // 與 session 吃同一串按鍵，依 osu / Quaver 規則各自判定
     const int keyCount = std::clamp(map.keyCount, 4, 7);
@@ -528,7 +521,7 @@ void playSong(Terminal& term, const Entry& entry, Settings& settings, Sound hit,
                                kGray);
             }
             // 右側垂直命中誤差條
-            drawErrorMeter(canvas, errMarks, frameStart, originCol, playCells);
+            drawErrorMeter(canvas, errMarks, frameStart, originCol, playCells, rules.windowScale);
             // 暫停選單（疊在凍結畫面上）
             if (paused) {
                 const int cx = term.cols() / 2;

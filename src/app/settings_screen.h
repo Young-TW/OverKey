@@ -8,7 +8,7 @@
 // 設定畫面：方向鍵/jk 選欄位、左右/hl 調整、enter 重綁鍵、esc 存檔返回
 void runSettings(Terminal& term, Settings& settings);
 
-// Mod 選單。皆為暫時性（不存檔）。
+// Mod 選單；r 重設全部
 void runModMenu(Terminal& term, Mods& mods);
 
 #endif

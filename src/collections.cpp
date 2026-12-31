@@ -91,8 +91,7 @@ void Collections::save() const {
 }
 
 std::vector<Collections::Group> readOsuCollections(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    const std::string data{std::istreambuf_iterator<char>(in), {}};
+    const std::string data = readWholeFile(file);
     ByteReader r{data};
     r.i32();  // 資料庫版本
     const int count = r.i32();

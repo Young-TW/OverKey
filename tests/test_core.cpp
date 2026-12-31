@@ -1272,6 +1272,12 @@ void testForeignReplay() {
 
 void testReplayStore() {
     std::printf("replay store\n");
+    {  // 資料夾不是檔案：Linux 能開啟但讀取會拋出例外
+        const fs::path folder = fs::temp_directory_path() / "overkey_test" / "folder.osr";
+        fs::create_directories(folder);
+        CHECK(!readForeignReplay(folder) && md5File(folder).empty());
+        CHECK(readOsuCollections(folder).empty());
+    }
     const std::vector<ReplayFile> files{{"new", 30, 100}, {"old", 10, 100}, {"mid", 20, 100}};
     CHECK(replaysToRemove(files, {}, 300).empty());
     CHECK((replaysToRemove(files, {}, 250) == std::vector<std::string>{"old"}));

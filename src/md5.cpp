@@ -4,8 +4,8 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
-#include <iterator>
+
+#include "binary_io.h"
 
 std::string md5(const std::string& data) {
     static const std::array<std::uint32_t, 64> kTable = [] {
@@ -58,7 +58,7 @@ std::string md5(const std::string& data) {
 }
 
 std::string md5File(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in.is_open()) return "";
-    return md5(std::string{std::istreambuf_iterator<char>(in), {}});
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) return "";
+    return md5(readWholeFile(file));
 }

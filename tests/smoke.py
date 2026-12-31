@@ -155,6 +155,7 @@ class Screen:
 class Game:
     def __init__(self, binary, workdir, cols=120, rows=40):
         self.binary = binary
+        self.pending = None
         self.screen = Screen(cols, rows)
         self.master, slave = pty.openpty()
         self.set_size(cols, rows)
@@ -198,7 +199,19 @@ class Game:
             seq = f"\x1b[47:63;2:{event}u"
         else:
             seq = f"\x1b[{ord(key)};1:{event}u"
-        os.write(self.master, seq.encode())
+        if self.pending is not None:
+            self.pending += seq.encode()
+        else:
+            os.write(self.master, seq.encode())
+
+    def burst(self, *keys):
+        """一次送出多個按鍵，讓遊戲在同一幀收到。"""
+        self.pending = b""
+        for key in keys:
+            self.send(key, 1)
+            self.send(key, 3)
+        data, self.pending = self.pending, None
+        os.write(self.master, data)
 
     def press(self, *keys):
         for key in keys:
@@ -641,7 +654,7 @@ def test_collections(game, work):
     game.see("Alpha Song")
     game.press("c")
     game.see("COLLECTIONS")
-    game.press("n", *"mine", ENTER)
+    game.burst("n", *"mine", ENTER)
     game.see('created "mine"')
     game.press("i")
     game.see("added 1 maps to 1 collections, 1 maps not in your library")

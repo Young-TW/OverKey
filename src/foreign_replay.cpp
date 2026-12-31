@@ -363,10 +363,8 @@ std::optional<ForeignReplay> readQr(const std::string& data) {
 }
 
 std::optional<ForeignReplay> readForeignReplay(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    const std::string data{std::istreambuf_iterator<char>(in), {}};
-    if (file.extension() == ".osr") return readOsr(data);
-    if (file.extension() == ".qr") return readQr(data);
+    if (file.extension() == ".osr") return readOsr(readWholeFile(file));
+    if (file.extension() == ".qr") return readQr(readWholeFile(file));
     return std::nullopt;
 }
 

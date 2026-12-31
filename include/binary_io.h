@@ -3,8 +3,19 @@
 
 #include <bit>
 #include <cstdint>
-#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <system_error>
+
+// 讀取整個檔案；不存在或不是一般檔案時回傳空字串（Linux 開得了資料夾，但讀取會拋出例外）
+inline std::string readWholeFile(const std::filesystem::path& file) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) return "";
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
 
 // osu! / Quaver 二進位檔案（.NET BinaryReader 格式，little-endian）的讀寫
 

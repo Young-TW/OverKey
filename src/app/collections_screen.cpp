@@ -70,8 +70,8 @@ void runCollections(Terminal& term, const std::vector<Entry>& entries, int selec
         if (canvas.cols() != term.cols() || canvas.rows() != term.rows())
             canvas.resize(term.cols(), term.rows());
         const auto& groups = collections.groups();
-        const int rows = static_cast<int>(groups.size()) + 1;
-        row = std::clamp(row, 0, rows - 1);
+        // 處理按鍵的途中分組數量可能改變，每個按鍵都要重新計算
+        auto rowCount = [&] { return static_cast<int>(groups.size()) + 1; };
 
         for (const KeyEvent& e : term.poll()) {
             if (e.type == KeyEvent::Release) continue;
@@ -91,14 +91,14 @@ void runCollections(Terminal& term, const std::vector<Entry>& entries, int selec
                 } else if (const int ch = e.text(); ch >= 32 && !(ch >= 0xD800 && ch <= 0xF8FF)) {
                     strutil::appendUtf8(name, static_cast<uint32_t>(ch));
                 }
-                break;  // 分組可能已改變：下一輪再處理其餘按鍵
+                continue;
             }
             const bool confirmed = confirmDelete && e.code == 'd';
             confirmDelete = false;
             notice.clear();
             if (e.code == 27 || e.code == 'q' || e.code == 'c' || e.code == 3) return;
-            if (e.code == kKeyDown || e.code == 'j') row = (row + 1) % rows;
-            if (e.code == kKeyUp || e.code == 'k') row = (row + rows - 1) % rows;
+            if (e.code == kKeyDown || e.code == 'j') row = (row + 1) % rowCount();
+            if (e.code == kKeyUp || e.code == 'k') row = (row + rowCount() - 1) % rowCount();
             if (e.type != KeyEvent::Press) continue;
             const std::string current = row > 0 ? groups[static_cast<std::size_t>(row - 1)].name : "";
             if (e.code == 13) {
@@ -113,13 +113,14 @@ void runCollections(Terminal& term, const std::vector<Entry>& entries, int selec
             if (e.code == 'd' && row > 0) {
                 if (confirmed) {
                     collections.remove(current);
+                    row = std::min(row, rowCount() - 1);
                     if (shown == current) shown.clear();
                     notice = "deleted \"" + current + "\"";
                 } else {
                     confirmDelete = true;
                     notice = "press d again to delete \"" + current + "\" (no maps are deleted)";
                 }
-                break;
+                continue;
             }
             if (e.code == 'i' && !importing.valid()) {
                 std::vector<std::pair<fs::path, std::string>> maps;
@@ -145,6 +146,7 @@ void runCollections(Terminal& term, const std::vector<Entry>& entries, int selec
             }
         }
 
+        const int rows = rowCount();
         canvas.clear();
         canvas.putText(2, 1, "COLLECTIONS", kGold);
         canvas.putText(15, 1, strutil::ellipsizeDisplay(label, term.cols() - 17), kWhite);

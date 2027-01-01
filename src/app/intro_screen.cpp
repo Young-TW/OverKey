@@ -1,5 +1,7 @@
 #include "intro_screen.h"
 
+#include "intro_audio.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -608,91 +610,12 @@ private:
 #endif
 
 Sound makeIntroSound() {
-    constexpr int sampleRate = 44100;
-    constexpr int channels = 2;
-    const int frames = static_cast<int>(kIntroSeconds * sampleRate);
-    std::vector<float> left(frames, 0.0f), right(frames, 0.0f);
-    auto stereo = [&](int i, float value, float pan) {
-        if (i < 0 || i >= frames) return;
-        const float angle = (clamp01((pan + 1.0f) * 0.5f)) * kPi * 0.5f;
-        left[static_cast<std::size_t>(i)] += value * std::cos(angle);
-        right[static_cast<std::size_t>(i)] += value * std::sin(angle);
-    };
-    auto tone = [&](double start, double duration, double frequency, float amplitude, float pan,
-                    float decay) {
-        const int begin = static_cast<int>(start * sampleRate);
-        const int count = static_cast<int>(duration * sampleRate);
-        for (int j = 0; j < count; ++j) {
-            const float t = static_cast<float>(j) / sampleRate;
-            const float phase = kTwoPi * static_cast<float>(frequency) * t;
-            const float env = (1.0f - std::exp(-t * 150.0f)) * std::exp(-t * decay) *
-                              smooth01((static_cast<float>(duration) - t) / 0.08f);
-            const float v = (std::sin(phase) + 0.20f * std::sin(phase * 2.0f) +
-                             0.06f * std::sin(phase * 3.0f)) * env * amplitude;
-            stereo(begin + j, v, pan);
-        }
-    };
-
-    // 開場上升 whoosh：高通噪聲與掃頻正弦，固定亂數種子讓每次播放一致。
-    uint32_t randomState = 0x4F564552u;
-    float lowNoise = 0.0f, phase = 0.0f;
-    const int whooshFrames = static_cast<int>(1.05 * sampleRate);
-    for (int j = 0; j < whooshFrames; ++j) {
-        randomState = randomState * 1664525u + 1013904223u;
-        const float noise = static_cast<float>((randomState >> 8) & 0xFFFF) / 32768.0f - 1.0f;
-        lowNoise += 0.055f * (noise - lowNoise);
-        const float t = static_cast<float>(j) / sampleRate;
-        const float p = t / 1.05f;
-        const float env = smooth01(p / 0.25f) * (1.0f - smooth01((p - 0.75f) / 0.25f));
-        phase += kTwoPi * (95.0f + 590.0f * p * p) / sampleRate;
-        const float airy = (noise - lowNoise) * 0.12f + std::sin(phase) * 0.055f;
-        stereo(j, airy * env * (0.25f + p), -0.8f + p * 1.6f);
-    }
-
-    tone(0.18, 0.42, 440.00, 0.16f, -0.45f, 9.0f);
-    tone(0.43, 0.42, 554.37, 0.15f, 0.40f, 9.0f);
-    tone(0.68, 0.45, 659.25, 0.15f, -0.10f, 8.0f);
-
-    // Logo 落點：向下掃頻的低频衝擊，加上寬闊的 E 大調和弦。
-    const int impactStart = static_cast<int>(kImpactSeconds * sampleRate);
-    const int impactFrames = static_cast<int>(0.85 * sampleRate);
-    float kickPhase = 0.0f, noiseMemory = 0.0f;
-    for (int j = 0; j < impactFrames; ++j) {
-        const float t = static_cast<float>(j) / sampleRate;
-        const float frequency = 46.0f + 92.0f * std::exp(-t * 17.0f);
-        kickPhase += kTwoPi * frequency / sampleRate;
-        randomState = randomState * 1664525u + 1013904223u;
-        const float noise = static_cast<float>((randomState >> 8) & 0xFFFF) / 32768.0f - 1.0f;
-        noiseMemory += 0.16f * (noise - noiseMemory);
-        const float attack = 1.0f - std::exp(-t * 420.0f);
-        const float kick = std::sin(kickPhase) * std::exp(-t * 5.7f) * 0.49f;
-        const float snap = (noise - noiseMemory) * std::exp(-t * 16.0f) * 0.28f;
-        stereo(impactStart + j, (kick + snap) * attack, 0.0f);
-    }
-    tone(1.06, 1.70, 329.63, 0.12f, -0.50f, 2.3f);  // E5
-    tone(1.09, 1.67, 415.30, 0.10f, 0.40f, 2.4f);   // G#5
-    tone(1.12, 1.64, 493.88, 0.10f, -0.20f, 2.5f);  // B5
-    tone(1.15, 1.61, 659.25, 0.09f, 0.55f, 2.5f);   // E6
-    tone(1.28, 1.25, 830.61, 0.10f, -0.45f, 3.8f);
-    tone(1.46, 1.10, 987.77, 0.10f, 0.40f, 3.8f);
-    tone(1.66, 0.94, 1318.51, 0.075f, 0.0f, 4.0f);
-
-    short* data = static_cast<short*>(std::malloc(static_cast<std::size_t>(frames) * channels *
-                                                  sizeof(short)));
-    if (!data) return {};
-    for (int i = 0; i < frames; ++i) {
-        const float t = static_cast<float>(i) / sampleRate;
-        const float fade = smooth01(t / 0.012f) *
-                           (1.0f - smooth01((t - 2.55f) / 0.35f));
-        const float l = std::tanh(left[static_cast<std::size_t>(i)] * 1.18f) * fade * 0.86f;
-        const float r = std::tanh(right[static_cast<std::size_t>(i)] * 1.18f) * fade * 0.86f;
-        data[static_cast<std::size_t>(i) * 2] = static_cast<short>(std::lround(l * 32767.0f));
-        data[static_cast<std::size_t>(i) * 2 + 1] = static_cast<short>(std::lround(r * 32767.0f));
-    }
-    const Wave wave{static_cast<unsigned>(frames), sampleRate, 16, channels, data};
-    const Sound sound = LoadSoundFromWave(wave);
-    UnloadWave(wave);
-    return sound;
+    IntroAudioBuffer audio = synthesizeIntroAudio(kIntroSeconds, kImpactSeconds);
+    if (audio.samples.empty()) return {};
+    const Wave wave{static_cast<unsigned>(audio.samples.size() / audio.channels),
+                    audio.sampleRate, 16, audio.channels, audio.samples.data()};
+    // LoadSoundFromWave 會複製 PCM；不能 UnloadWave，因為這塊記憶體由 vector 持有。
+    return LoadSoundFromWave(wave);
 }
 
 }  // namespace

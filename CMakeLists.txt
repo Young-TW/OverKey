@@ -159,6 +159,7 @@ add_executable(overkey-tui
     src/app/help_screen.cpp
     src/app/history_screen.cpp
     src/app/hit_sound_bank.cpp
+    src/app/intro_audio.cpp
     src/app/intro_screen.cpp
     src/app/map_preview.cpp
     src/app/menu.cpp
@@ -207,6 +208,9 @@ add_executable(test_core tests/test_core.cpp src/settings.cpp src/map.cpp src/sc
 target_include_directories(test_core PRIVATE ./include)
 target_link_libraries(test_core PRIVATE Threads::Threads)
 add_test(NAME core COMMAND test_core)
+add_executable(test_intro_audio tests/test_intro_audio.cpp src/app/intro_audio.cpp)
+target_include_directories(test_intro_audio PRIVATE ./src/app)
+add_test(NAME intro_audio COMMAND test_intro_audio)
 # 在虛擬終端機裡實際執行遊戲；只要排除可用 ctest -LE smoke
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

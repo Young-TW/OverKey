@@ -18,8 +18,9 @@ and `.qua` formats.
 - **Animated startup**: an osu!lazer-inspired, original ring-and-particle animation rendered
   as native 3840×2160 RGBA frames through the Kitty graphics protocol, with optional headless
   Vulkan compute, bounded asynchronous PNG workers and a CPU fallback. It has an uncapped
-  latest-frame-wins submission loop, pixel-block `OverKey` logo, synthesized stereo whoosh,
-  three lead-in beats and a synchronized logo impact. Press any key to skip, or disable
+  latest-frame-wins submission loop, pixel-block `OverKey` logo, and an original 240 BPM
+  multi-track synth cue (supersaw/FM leads, syncopated bass, electronic drums and stereo FX)
+  synchronized to three lead-in beats and the logo impact. Press any key to skip, or disable
   *Startup intro* in settings.
 - **1K–10K** mania support, including Quaver's 7K+1 scratch lane (played as 8K), each key
   count with its own default and rebindable key layout.

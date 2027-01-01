@@ -102,6 +102,34 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(miniaudio stb)
 
+# 開場可選 headless Vulkan compute。缺 glslc 時仍然建置 CPU backend；執行期
+# 以 dlopen 尋找 loader，所以釋出的 binary 在無 Vulkan 機器上也能正常退回 CPU。
+option(OVERKEY_ENABLE_VULKAN "Build the Vulkan startup renderer when glslc is available" ON)
+find_program(OVERKEY_GLSLC_EXECUTABLE NAMES glslc)
+set(OVERKEY_VULKAN_AVAILABLE OFF)
+if(OVERKEY_ENABLE_VULKAN AND OVERKEY_GLSLC_EXECUTABLE)
+    FetchContent_Declare(
+        vulkan_headers
+        GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+        GIT_TAG v1.4.304
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR include
+    )
+    FetchContent_MakeAvailable(vulkan_headers)
+    set(OVERKEY_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    file(MAKE_DIRECTORY ${OVERKEY_GENERATED_DIR})
+    set(OVERKEY_INTRO_SHADER_HEADER ${OVERKEY_GENERATED_DIR}/intro_shader.h)
+    add_custom_command(
+        OUTPUT ${OVERKEY_INTRO_SHADER_HEADER}
+        COMMAND ${OVERKEY_GLSLC_EXECUTABLE} -O --target-env=vulkan1.1 -mfmt=c
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/intro.comp
+                -o ${OVERKEY_INTRO_SHADER_HEADER}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/intro.comp
+        COMMENT "Compiling the 4K Vulkan startup compute shader"
+        VERBATIM)
+    set(OVERKEY_VULKAN_AVAILABLE ON)
+endif()
+
 # raylib 相容層：把 TUI 用到的 raylib 音訊/影像 API 以 miniaudio + stb 重新實作。
 add_library(overkey_tui_compat STATIC
     src/vendor/impl_miniaudio.c
@@ -153,6 +181,16 @@ add_executable(overkey-tui
 # OVERKEY_HEADLESS：讓 raii.h 改用 rl_compat.h 而非 raylib。
 target_compile_definitions(overkey-tui PRIVATE OVERKEY_HEADLESS)
 target_link_libraries(overkey-tui PRIVATE overkey_tui_compat)
+if(OVERKEY_VULKAN_AVAILABLE)
+    target_sources(overkey-tui PRIVATE
+        src/app/vulkan_intro.cpp
+        src/shaders/intro.comp
+        ${OVERKEY_INTRO_SHADER_HEADER})
+    target_include_directories(overkey-tui PRIVATE
+        ${vulkan_headers_SOURCE_DIR}/include
+        ${OVERKEY_GENERATED_DIR})
+    target_compile_definitions(overkey-tui PRIVATE OVERKEY_HAS_VULKAN=1)
+endif()
 
 # ---- 安裝 ----
 install(TARGETS overkey-tui)

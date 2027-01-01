@@ -16,7 +16,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            g++-14 cmake ninja-build libasound2-dev
+            g++-14 cmake ninja-build libasound2-dev zlib1g-dev glslc
 
       - name: Cache FetchContent deps
         uses: actions/cache@v4
@@ -34,7 +34,8 @@ jobs:
         run: cmake --build build -j
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        # 測試固定走 CPU，避免 software Vulkan 影響動畫幀數。
+        run: OVERKEY_DISABLE_VULKAN=1 ctest --test-dir build --output-on-failure
 
   build-test-macos:
     runs-on: macos-15
@@ -48,4 +49,5 @@ jobs:
         run: cmake --build build -j
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        # 測試固定走 CPU，避免 software Vulkan 影響動畫幀數。
+        run: OVERKEY_DISABLE_VULKAN=1 ctest --test-dir build --output-on-failure

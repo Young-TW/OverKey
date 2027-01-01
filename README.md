@@ -16,9 +16,11 @@ and `.qua` formats.
 - **Terminal-native**: no window, no OpenGL — pure truecolor TUI with a
   raylib-free logic core (`PlaySession` + `SongClock`) underneath.
 - **Animated startup**: an osu!lazer-inspired, original ring-and-particle animation rendered
-  as native 3840×2160 RGBA frames through the Kitty graphics protocol, with an uncapped
-  frame-submission loop, pixel-block `OverKey` logo, synthesized stereo whoosh, three lead-in
-  beats and a synchronized logo impact. Press any key to skip, or disable *Startup intro* in settings.
+  as native 3840×2160 RGBA frames through the Kitty graphics protocol, with optional headless
+  Vulkan compute, bounded asynchronous PNG workers and a CPU fallback. It has an uncapped
+  latest-frame-wins submission loop, pixel-block `OverKey` logo, synthesized stereo whoosh,
+  three lead-in beats and a synchronized logo impact. Press any key to skip, or disable
+  *Startup intro* in settings.
 - **1K–10K** mania support, including Quaver's 7K+1 scratch lane (played as 8K), each key
   count with its own default and rebindable key layout.
 - **5-tier judgment**: Perfect / Great / Good / Bad / Miss, with combo and accuracy.
@@ -115,7 +117,8 @@ Prebuilt packages are attached to each
 [GitHub Release](https://github.com/Young-TW/OverKey/releases):
 
 - **Linux**: `.tar.gz` / `.zip` / `.deb`. Needs libstdc++/libc and zlib; audio is `dlopen`ed at
-  runtime (ALSA/PulseAudio via miniaudio).
+  runtime (ALSA/PulseAudio via miniaudio). A Vulkan loader (`libvulkan1`) is optional and
+  accelerates only the startup; without it, the startup uses the CPU renderer.
 - **macOS 11+**: `.tar.gz` / `.zip`, universal (Apple Silicon and Intel). The binary is not
   notarized, so macOS blocks it after a browser download; clear that once with
   `xattr -d com.apple.quarantine overkey-tui`.
@@ -123,9 +126,11 @@ Prebuilt packages are attached to each
 ## Build
 
 Requires CMake ≥ 3.20, a C++20 compiler (GCC ≥ 10 / Clang ≥ 17), and the zlib development
-package (`zlib1g-dev` on Debian/Ubuntu, `zlib` on Arch). All other dependencies
-(miniaudio + stb for audio/image; miniz for archive unpacking in the core) are fetched
-automatically via `FetchContent`.
+package (`zlib1g-dev` on Debian/Ubuntu, `zlib` on Arch). Other dependencies (miniaudio + stb
+for audio/image; miniz for archive unpacking in the core) are fetched automatically via
+`FetchContent`. If `glslc` is installed, the build also fetches Vulkan-Headers and enables the
+startup's headless compute backend; neither a display server nor a Vulkan development SDK is
+needed. Configure with `-DOVERKEY_ENABLE_VULKAN=OFF` to build only the CPU renderer.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -140,7 +145,9 @@ The build is fully headless: audio comes from
 [miniaudio](https://github.com/mackron/miniaudio) and image handling (for the Kitty
 cover art) from [stb](https://github.com/nothings/stb), so there is
 **no OpenGL / X11 / windowing dependency** and it compiles on headless machines
-(e.g. compute clusters).
+(e.g. compute clusters). Vulkan is loaded dynamically and uses compute/readback only—no
+surface or swapchain. Set `OVERKEY_DISABLE_VULKAN=1` to force the CPU fallback, or
+`OVERKEY_VULKAN_DEBUG=1` to print the selected device and submitted-frame rate.
 
 ## Run
 

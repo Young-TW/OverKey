@@ -3,17 +3,26 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "kitty_gfx.h"
 #include "raii.h"
+#ifdef OVERKEY_HAS_VULKAN
+#include "vulkan_intro.h"
+#endif
 
 namespace {
 
@@ -239,6 +248,17 @@ void blockGlyph(Raster& im, char ch, float x, float y, float cell, FColor color,
     }
 }
 
+// PNG 與 Base64 都在 producer／worker 內完成，主執行緒只負責輸入、時間與投递。
+std::string encodeFrame(const unsigned char* pixels, int width, int height) {
+    const Image image{const_cast<unsigned char*>(pixels), width, height, 1, 0};
+    int pngSize = 0;
+    unsigned char* png = ExportImageToMemory(image, ".png", &pngSize, 1);
+    if (!png || pngSize <= 0) return {};
+    const std::string encoded = tui::base64Encode(png, static_cast<std::size_t>(pngSize));
+    MemFree(png);
+    return encoded;
+}
+
 class IntroRenderer {
 public:
     void resize(int cols, int rows, int cellW, int cellH) {
@@ -256,6 +276,12 @@ public:
         rows_ = std::clamp(static_cast<int>(std::lround(boxH / cellH)), 1, rows);
         left_ = (cols - cols_) / 2;
         top_ = (rows - rows_) / 2;
+    }
+
+    void prepare() {
+        // 純 GPU 路徑與縮放都不需要這份 33MB 軟體畫布。只有 CPU 首幀或
+        // Vulkan device loss 真正要 fallback 時才建立，而且終身只建立一次。
+        if (!background_.px.empty()) return;
         background_.w = kIntroWidth;
         background_.h = kIntroHeight;
         background_.px.assign(static_cast<std::size_t>(background_.w) * background_.h * 4, 255);
@@ -278,6 +304,7 @@ public:
     }
 
     std::string frame(double seconds) {
+        prepare();
         Raster im = background_;
         const float t = static_cast<float>(seconds);
         const float base = std::min(im.w, im.h) * 0.105f;
@@ -401,18 +428,11 @@ public:
         const float fadeIn = smooth01(t / 0.16f);
         const float fadeOut = 1.0f - smooth01((t - 2.55f) / 0.35f);
         im.finish(fadeIn * fadeOut, flash * fadeOut);
-        return transmit(im);
+        return transmit(encodeFrame(im.px.data(), im.w, im.h));
     }
 
-private:
-    std::string transmit(const Raster& im) const {
-        const Image image{const_cast<unsigned char*>(im.px.data()), im.w, im.h, 1, 0};
-        int pngSize = 0;
-        unsigned char* png = ExportImageToMemory(image, ".png", &pngSize, 1);
-        if (!png || pngSize <= 0) return {};
-        const std::string encoded = tui::base64Encode(png, static_cast<std::size_t>(pngSize));
-        MemFree(png);
-
+    std::string transmit(const std::string& encoded) const {
+        if (encoded.empty()) return {};
         std::string out = "\x1b[?2026h\x1b[0m";
         char cursor[48];
         std::snprintf(cursor, sizeof(cursor), "\x1b[%d;%dH", top_ + 1, left_ + 1);
@@ -436,9 +456,156 @@ private:
         return out;
     }
 
+private:
     Raster background_;
     int cols_ = 80, rows_ = 24, left_ = 0, top_ = 0;
 };
+
+#ifdef OVERKEY_HAS_VULKAN
+// GPU、4K readback copy、PNG/Base64 與 terminal writer 各自獨立。固定數量的
+// RGBA slot 形成背壓；完成順序不一定是產生順序，所以由 sequence 淘汰舊幀。
+class IntroFramePipeline {
+public:
+    static std::unique_ptr<IntroFramePipeline> create(std::unique_ptr<VulkanIntro> gpu) {
+        const unsigned hardware = std::max(1u, std::thread::hardware_concurrency());
+        const unsigned workers = std::min(4u, hardware > 1 ? hardware - 1 : 1);
+        std::unique_ptr<IntroFramePipeline> pipeline(new IntroFramePipeline(std::move(gpu)));
+        // 一張額外 slot 讓 GPU 可以在所有 encoder 忙碌時準備下一幀；pending queue
+        // 因而不需要無界成長。4 workers 的 RGBA 暫存上限為 5 × 31.6MiB。
+        pipeline->free_.resize(workers + 1);
+        for (RawFrame& frame : pipeline->free_)
+            frame.pixels.resize(pipeline->gpu_->byteSize());
+        pipeline->workers_.reserve(workers);
+        IntroFramePipeline* self = pipeline.get();
+        for (unsigned i = 0; i < workers; ++i)
+            pipeline->workers_.emplace_back([self] { self->workerLoop(); });
+        return pipeline;
+    }
+
+    void start(Clock::time_point started) {
+        started_ = started;
+        producer_ = std::thread([this] { producerLoop(); });
+    }
+
+    ~IntroFramePipeline() {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        workCv_.notify_all();
+        freeCv_.notify_all();
+        if (producer_.joinable()) producer_.join();
+        for (std::thread& worker : workers_)
+            if (worker.joinable()) worker.join();
+    }
+
+    std::optional<std::string> take() {
+        std::lock_guard lock(mutex_);
+        if (!latest_ || latest_->sequence <= delivered_) return std::nullopt;
+        delivered_ = latest_->sequence;
+        std::string result = std::move(latest_->encoded);
+        latest_.reset();
+        return result;
+    }
+
+    bool healthy() {
+        std::lock_guard lock(mutex_);
+        return !failed_;
+    }
+
+private:
+    struct RawFrame {
+        uint64_t sequence = 0;
+        std::vector<unsigned char> pixels;
+    };
+    struct EncodedFrame {
+        uint64_t sequence = 0;
+        std::string encoded;
+    };
+
+    explicit IntroFramePipeline(std::unique_ptr<VulkanIntro> gpu) : gpu_(std::move(gpu)) {}
+
+    void fail() {
+        {
+            std::lock_guard lock(mutex_);
+            failed_ = true;
+            stopping_ = true;
+        }
+        workCv_.notify_all();
+        freeCv_.notify_all();
+    }
+
+    void producerLoop() {
+        for (;;) {
+            RawFrame frame;
+            {
+                std::unique_lock lock(mutex_);
+                freeCv_.wait(lock, [&] { return stopping_ || !free_.empty(); });
+                if (stopping_) return;
+                frame = std::move(free_.back());
+                free_.pop_back();
+            }
+            const double seconds = std::chrono::duration<double>(Clock::now() - started_).count();
+            if (seconds >= kIntroSeconds) return;
+            if (!gpu_->render(static_cast<float>(seconds))) {
+                fail();
+                return;
+            }
+            std::memcpy(frame.pixels.data(), gpu_->pixels(), gpu_->byteSize());
+            frame.sequence = ++sequence_;
+            {
+                std::lock_guard lock(mutex_);
+                if (stopping_) return;
+                pending_.push_back(std::move(frame));
+            }
+            workCv_.notify_one();
+        }
+    }
+
+    void workerLoop() {
+        for (;;) {
+            RawFrame frame;
+            {
+                std::unique_lock lock(mutex_);
+                workCv_.wait(lock, [&] { return stopping_ || !pending_.empty(); });
+                if (stopping_) return;
+                frame = std::move(pending_.front());
+                pending_.pop_front();
+            }
+            std::string encoded = encodeFrame(frame.pixels.data(), kIntroWidth, kIntroHeight);
+            if (encoded.empty()) {
+                fail();
+                return;
+            }
+            {
+                std::lock_guard lock(mutex_);
+                if (stopping_) return;
+                // 若較新的影格已經完成或送出，這張耗時較久的舊結果直接丟棄。
+                if (frame.sequence > delivered_ &&
+                    (!latest_ || frame.sequence > latest_->sequence)) {
+                    latest_ = EncodedFrame{frame.sequence, std::move(encoded)};
+                }
+                free_.push_back(std::move(frame));
+            }
+            freeCv_.notify_one();
+        }
+    }
+
+    std::unique_ptr<VulkanIntro> gpu_;
+    Clock::time_point started_;
+    std::thread producer_;
+    std::vector<std::thread> workers_;
+    std::mutex mutex_;
+    std::condition_variable workCv_, freeCv_;
+    std::deque<RawFrame> pending_;
+    std::vector<RawFrame> free_;
+    std::optional<EncodedFrame> latest_;
+    uint64_t sequence_ = 0;
+    uint64_t delivered_ = 0;  // mutex_ 保護；worker 也用它排除晚到的舊幀
+    bool stopping_ = false;
+    bool failed_ = false;
+};
+#endif
 
 Sound makeIntroSound() {
     constexpr int sampleRate = 44100;
@@ -534,6 +701,15 @@ void runStartupIntro(Terminal& term, float effectVolume) {
     term.refreshSize();
     IntroRenderer renderer;
     renderer.resize(term.cols(), term.rows(), term.cellW(), term.cellH());
+#ifdef OVERKEY_HAS_VULKAN
+    auto gpu = std::getenv("OVERKEY_DISABLE_VULKAN")
+                   ? nullptr
+                   : VulkanIntro::create(kIntroWidth, kIntroHeight);
+    auto pipeline = gpu ? IntroFramePipeline::create(std::move(gpu)) : nullptr;
+    if (!pipeline) renderer.prepare();
+#else
+    renderer.prepare();
+#endif
 
     std::optional<SoundRes> sound;
     if (effectVolume > 0.0f) {
@@ -543,9 +719,15 @@ void runStartupIntro(Terminal& term, float effectVolume) {
 
     term.write(tui::kKittyDeleteAll);
     const auto started = Clock::now();
+#ifdef OVERKEY_HAS_VULKAN
+    if (pipeline) pipeline->start(started);
+#endif
     if (sound) PlaySound(sound->get());
     int viewCols = term.cols(), viewRows = term.rows();
     int viewCellW = term.cellW(), viewCellH = term.cellH();
+#ifdef OVERKEY_HAS_VULKAN
+    uint64_t gpuSubmitted = 0;
+#endif
 
     while (true) {
         const auto now = Clock::now();
@@ -567,20 +749,51 @@ void runStartupIntro(Terminal& term, float effectVolume) {
             renderer.resize(viewCols, viewRows, viewCellW, viewCellH);
         }
 
-        // 不設 FPS 上限：傳完一幀就立刻準備下一幀。Terminal::ready() 是唯一的背壓，
-        // 既不排積舊畫面，也不會用固定 30/60Hz timer 壓住高更新率終端。
+        // 不設 FPS 上限。GPU/encoder 在有界 slot 內持續準備最新幀；Terminal::ready()
+        // 則避免 terminal writer 堆積來不及顯示的 Kitty payload。
         if (term.ready()) {
-            std::string frame = renderer.frame(seconds);
-            // 4K 生成途中可能剛好收到縮放；過時的 c/r 絕不送出，否則會越過新畫面邊界。
-            term.refreshSize();
-            if (term.cols() == viewCols && term.rows() == viewRows && term.cellW() == viewCellW &&
-                term.cellH() == viewCellH)
-                term.write(frame);
+            std::string frame;
+#ifdef OVERKEY_HAS_VULKAN
+            bool gpuFrame = false;
+            if (pipeline) {
+                if (std::optional<std::string> encoded = pipeline->take()) {
+                    frame = renderer.transmit(*encoded);
+                    gpuFrame = !frame.empty();
+                }
+                if (!pipeline->healthy()) pipeline.reset();
+            } else {
+                frame = renderer.frame(seconds);
+            }
+#else
+            frame = renderer.frame(seconds);
+#endif
+            if (!frame.empty()) {
+                // PNG 期間可能剛好收到縮放；過時的 c/r 絕不送出。
+                term.refreshSize();
+                if (term.cols() == viewCols && term.rows() == viewRows &&
+                    term.cellW() == viewCellW && term.cellH() == viewCellH) {
+                    term.write(frame);
+#ifdef OVERKEY_HAS_VULKAN
+                    if (gpuFrame) ++gpuSubmitted;
+#endif
+                }
+            } else {
+                std::this_thread::yield();
+            }
         } else {
             std::this_thread::yield();
         }
     }
 
+#ifdef OVERKEY_HAS_VULKAN
+    const double elapsed = std::chrono::duration<double>(Clock::now() - started).count();
+#endif
     if (sound) StopSound(sound->get());
+#ifdef OVERKEY_HAS_VULKAN
+    pipeline.reset();  // 丟棄未開始的舊工作；已開始的 PNG 最多再等一個 worker turn
+    if (gpuSubmitted && std::getenv("OVERKEY_VULKAN_DEBUG"))
+        std::fprintf(stderr, "Vulkan startup: %llu frames submitted in %.3fs (%.1f FPS)\n",
+                     static_cast<unsigned long long>(gpuSubmitted), elapsed, gpuSubmitted / elapsed);
+#endif
     term.write(std::string(tui::kKittyDeleteAll) + "\x1b[0m\x1b[2J\x1b[H");
 }

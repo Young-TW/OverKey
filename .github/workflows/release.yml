@@ -17,7 +17,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            g++-14 cmake ninja-build dpkg-dev file libasound2-dev
+            g++-14 cmake ninja-build dpkg-dev file libasound2-dev zlib1g-dev glslc
 
       - name: Configure
         run: >

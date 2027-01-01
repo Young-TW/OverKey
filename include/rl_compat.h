@@ -83,6 +83,7 @@ Sound LoadSound(const char* fileName);
 Sound LoadSoundFromWave(Wave wave);
 void UnloadSound(Sound sound);
 void PlaySound(Sound sound);  // 從頭重播單一聲道
+void StopSound(Sound sound);  // 停止並回到開頭（開場略過時立即靜音）
 void SetSoundVolume(Sound sound, float volume);
 void UnloadWave(Wave wave);
 
@@ -91,7 +92,9 @@ Image LoadImage(const char* fileName);
 Image GenImageColor(int width, int height, Color color);
 void ImageDrawCircle(Image* dst, int centerX, int centerY, int radius, Color color);
 void ImageResize(Image* image, int newWidth, int newHeight);
-unsigned char* ExportImageToMemory(Image image, const char* fileType, int* fileSize);
+// PNG compressionLevel 0..9（預設 8）；4K 動畫可用 1 降低 CPU，靜態封面維持高壓縮。
+unsigned char* ExportImageToMemory(Image image, const char* fileType, int* fileSize,
+                                   int compressionLevel = 8);
 void UnloadImage(Image image);
 void MemFree(void* ptr);
 

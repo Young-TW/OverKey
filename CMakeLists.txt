@@ -114,7 +114,10 @@ target_include_directories(overkey_tui_compat
     PUBLIC ./include
     PRIVATE ${miniaudio_SOURCE_DIR} ${stb_SOURCE_DIR})
 find_package(Threads REQUIRED)
-target_link_libraries(overkey_tui_compat PUBLIC overkey_core Threads::Threads ${CMAKE_DL_LIBS} m)
+find_package(ZLIB REQUIRED)
+target_link_libraries(overkey_tui_compat
+    PUBLIC overkey_core Threads::Threads ${CMAKE_DL_LIBS} m
+    PRIVATE ZLIB::ZLIB)
 if(APPLE)  # 讀取每塊音訊的實際播出時刻與裝置延遲
     target_link_libraries(overkey_tui_compat PRIVATE "-framework AudioToolbox" "-framework CoreAudio")
 endif()
@@ -128,6 +131,7 @@ add_executable(overkey-tui
     src/app/help_screen.cpp
     src/app/history_screen.cpp
     src/app/hit_sound_bank.cpp
+    src/app/intro_screen.cpp
     src/app/map_preview.cpp
     src/app/menu.cpp
     src/app/menu_info.cpp

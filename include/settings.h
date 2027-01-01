@@ -27,6 +27,7 @@ struct Settings {
     bool keepPitch = false;      // 改變倍率時維持原本的音高
     bool mapHitSounds = true;    // 依音符播放譜面自帶的音效；false = 全部用同一個打擊聲
     bool scrollVelocity = true;  // 套用譜面的 SV / BPM 變速；false = 等速捲動
+    bool showIntro = true;       // 啟動時播放 Kitty 圖像動畫與合成音效；任意按鍵可跳過
 
     int replayLimitMB = 200;     // replays/ 的容量上限；0 = 不限
 

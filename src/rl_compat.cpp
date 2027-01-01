@@ -1,4 +1,4 @@
-// rl_compat.h 的實作：以 miniaudio + stb 提供 TUI 需要的 raylib 音訊/影像子集。
+// rl_compat.h 的實作：以 miniaudio + stb + zlib 提供 TUI 需要的 raylib 音訊/影像子集。
 // 設計取捨：音樂與音效都「一次全解碼成 PCM」再交給 miniaudio 引擎播放，而非串流。
 //  - 好處：seek 變成 O(1)（直接跳 PCM frame），徹底避開 MP3 無 seek table、
 //    從頭掃描解碼造成的卡頓（原本得靠背景執行緒閃避）。
@@ -16,6 +16,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#include <zlib.h>
 
 #if defined(__APPLE__)
 #include <AudioToolbox/AudioToolbox.h>
@@ -552,6 +554,13 @@ void PlaySound(Sound sound) {
     }
 }
 
+void StopSound(Sound sound) {
+    if (Clip* c = clipOf(sound.stream.buffer)) {
+        ma_sound_stop(&c->sound);
+        ma_sound_seek_to_pcm_frame(&c->sound, 0);
+    }
+}
+
 void SetSoundVolume(Sound sound, float volume) {
     if (Clip* c = clipOf(sound.stream.buffer)) ma_sound_set_volume(&c->sound, volume);
 }
@@ -631,26 +640,72 @@ void ImageResize(Image* image, int newWidth, int newHeight) {
     image->height = newHeight;
 }
 
-unsigned char* ExportImageToMemory(Image image, const char* fileType, int* fileSize) {
+namespace {
+
+void appendPngU32(std::vector<unsigned char>& out, uint32_t value) {
+    out.push_back(static_cast<unsigned char>(value >> 24));
+    out.push_back(static_cast<unsigned char>(value >> 16));
+    out.push_back(static_cast<unsigned char>(value >> 8));
+    out.push_back(static_cast<unsigned char>(value));
+}
+
+void appendPngChunk(std::vector<unsigned char>& out, const char type[4],
+                    const unsigned char* data, std::size_t size) {
+    appendPngU32(out, static_cast<uint32_t>(size));
+    const std::size_t crcStart = out.size();
+    out.insert(out.end(), type, type + 4);
+    if (size > 0) out.insert(out.end(), data, data + size);
+    appendPngU32(out, static_cast<uint32_t>(
+                          crc32(0, out.data() + crcStart, out.size() - crcStart)));
+}
+
+}  // namespace
+
+unsigned char* ExportImageToMemory(Image image, const char* fileType, int* fileSize,
+                                   int compressionLevel) {
     if (fileSize) *fileSize = 0;
     if (!image.data || image.width <= 0 || image.height <= 0) return nullptr;
     (void)fileType;  // TUI 只匯出 PNG
 
-    std::vector<unsigned char> buf;
-    auto writer = [](void* ctx, void* data, int len) {
-        auto* v = static_cast<std::vector<unsigned char>*>(ctx);
-        auto* p = static_cast<unsigned char*>(data);
-        v->insert(v->end(), p, p + len);
-    };
-    if (!stbi_write_png_to_func(writer, &buf, image.width, image.height, kRGBA, image.data,
-                                image.width * kRGBA) ||
-        buf.empty())
-        return nullptr;
+    // stb 的內建 deflate 在 4K 動畫每幀需約 300ms，且 quality < 5 會被強制改回 5。
+    // 直接使用 zlib 最快等級；filter 0 保留 Sprite/Logo 的銳利像素，也避開逐列試五種 filter。
+    const std::size_t rowSize = static_cast<std::size_t>(image.width) * kRGBA;
+    std::vector<unsigned char> filtered((rowSize + 1) * image.height);
+    const auto* pixels = static_cast<const unsigned char*>(image.data);
+    for (int y = 0; y < image.height; ++y) {
+        unsigned char* row = filtered.data() + static_cast<std::size_t>(y) * (rowSize + 1);
+        row[0] = 0;
+        std::memcpy(row + 1, pixels + static_cast<std::size_t>(y) * rowSize, rowSize);
+    }
 
-    auto* out = static_cast<unsigned char*>(std::malloc(buf.size()));
+    uLongf compressedSize = compressBound(static_cast<uLong>(filtered.size()));
+    std::vector<unsigned char> compressed(compressedSize);
+    const int status = compress2(compressed.data(), &compressedSize, filtered.data(),
+                                 static_cast<uLong>(filtered.size()),
+                                 std::clamp(compressionLevel, 0, 9));
+    if (status != Z_OK) return nullptr;
+
+    std::vector<unsigned char> png;
+    png.reserve(compressedSize + 128);
+    constexpr unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    png.insert(png.end(), std::begin(signature), std::end(signature));
+    const uint32_t width = static_cast<uint32_t>(image.width);
+    const uint32_t height = static_cast<uint32_t>(image.height);
+    unsigned char ihdr[13] = {
+        static_cast<unsigned char>(width >> 24), static_cast<unsigned char>(width >> 16),
+        static_cast<unsigned char>(width >> 8), static_cast<unsigned char>(width),
+        static_cast<unsigned char>(height >> 24), static_cast<unsigned char>(height >> 16),
+        static_cast<unsigned char>(height >> 8), static_cast<unsigned char>(height),
+        8, 6, 0, 0, 0,  // 8-bit RGBA、無交錯
+    };
+    appendPngChunk(png, "IHDR", ihdr, sizeof(ihdr));
+    appendPngChunk(png, "IDAT", compressed.data(), compressedSize);
+    appendPngChunk(png, "IEND", nullptr, 0);
+
+    auto* out = static_cast<unsigned char*>(std::malloc(png.size()));
     if (!out) return nullptr;
-    std::memcpy(out, buf.data(), buf.size());
-    if (fileSize) *fileSize = static_cast<int>(buf.size());
+    std::memcpy(out, png.data(), png.size());
+    if (fileSize) *fileSize = static_cast<int>(png.size());
     return out;
 }
 

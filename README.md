@@ -15,6 +15,10 @@ and `.qua` formats.
 
 - **Terminal-native**: no window, no OpenGL — pure truecolor TUI with a
   raylib-free logic core (`PlaySession` + `SongClock`) underneath.
+- **Animated startup**: an osu!lazer-inspired, original ring-and-particle animation rendered
+  as native 3840×2160 RGBA frames through the Kitty graphics protocol, with an uncapped
+  frame-submission loop, pixel-block `OverKey` logo, synthesized stereo whoosh, three lead-in
+  beats and a synchronized logo impact. Press any key to skip, or disable *Startup intro* in settings.
 - **1K–10K** mania support, including Quaver's 7K+1 scratch lane (played as 8K), each key
   count with its own default and rebindable key layout.
 - **5-tier judgment**: Perfect / Great / Good / Bad / Miss, with combo and accuracy.
@@ -62,7 +66,7 @@ and `.qua` formats.
 - **Appearance**: five lane color themes plus a custom one (in the
   settings: `←`/`→` changes the hue, `Enter` types an RRGGBB value), lane width and judgment line height.
 - **Settings** (persisted to `overkey.cfg`): audio offset, visual offset,
-  scroll speed, music/effect volume, per-lane keybinds for every key count.
+  scroll speed, music/effect volume, startup animation, per-lane keybinds for every key count.
 - **Play history**: the song panel shows your recent accuracy trend, and `h` opens every
   play of a map with an accuracy chart, rating and pp; `Enter` reopens any result screen.
 - **Mods** (`m`):
@@ -110,7 +114,7 @@ and `.qua` formats.
 Prebuilt packages are attached to each
 [GitHub Release](https://github.com/Young-TW/OverKey/releases):
 
-- **Linux**: `.tar.gz` / `.zip` / `.deb`. Only needs libstdc++/libc; audio is `dlopen`ed at
+- **Linux**: `.tar.gz` / `.zip` / `.deb`. Needs libstdc++/libc and zlib; audio is `dlopen`ed at
   runtime (ALSA/PulseAudio via miniaudio).
 - **macOS 11+**: `.tar.gz` / `.zip`, universal (Apple Silicon and Intel). The binary is not
   notarized, so macOS blocks it after a browser download; clear that once with
@@ -118,9 +122,10 @@ Prebuilt packages are attached to each
 
 ## Build
 
-Requires CMake ≥ 3.20 and a C++20 compiler (GCC ≥ 10 / Clang ≥ 17). All dependencies
+Requires CMake ≥ 3.20, a C++20 compiler (GCC ≥ 10 / Clang ≥ 17), and the zlib development
+package (`zlib1g-dev` on Debian/Ubuntu, `zlib` on Arch). All other dependencies
 (miniaudio + stb for audio/image; miniz for archive unpacking in the core) are fetched
-automatically via `FetchContent` — no system install needed.
+automatically via `FetchContent`.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

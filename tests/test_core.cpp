@@ -1640,9 +1640,12 @@ void testKeyFilter() {
     CHECK(s.laneKeys(0).empty() && s.laneKeys(11).empty());
     s.keys[7][0] = 'Q';
     s.keys[10][9] = 'P';
+    s.showIntro = false;
     const fs::path f = fs::temp_directory_path() / "overkey_test" / "keys.cfg";
     saveSettings(s, f);
-    CHECK(loadSettings(f).keys == s.keys);
+    const Settings loaded = loadSettings(f);
+    CHECK(loaded.keys == s.keys);
+    CHECK(!loaded.showIntro);
 }
 
 // 選單快取 round-trip：sel/sort 行寫出後重載要讀得回；path 含 tab 也要存活

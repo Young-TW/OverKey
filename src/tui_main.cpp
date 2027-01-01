@@ -2,12 +2,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <vector>
 
 #include "app/collections_screen.h"
 #include "app/entry.h"
 #include "app/foreign_screen.h"
 #include "app/history_screen.h"
+#include "app/intro_screen.h"
 #include "app/menu.h"
 #include "app/play_screen.h"
 #include "app/practice_screen.h"
@@ -58,9 +60,6 @@ int main(int argc, char* argv[]) {
     applyTheme(settings);
     ScoreBook scores{kScoresFile};
     MenuCache cache{kCacheFile};  // 排序狀態 + 已算好的摘要/難度（mtime/size 驗證）
-    std::vector<Entry> entries = scanMaps(mapsDir, cache, scores);
-    MapImporter importer{mapsDir};  // 背景解壓 .osz/.qp，選單執行期間增量餵進 entries
-    importer.start();
 
     SetTraceLogLevel(LOG_NONE);  // 避免 raylib 訊息汙染終端機畫面
     InitAudioDevice();
@@ -69,6 +68,14 @@ int main(int argc, char* argv[]) {
 
     {
         Terminal term;  // RAII：raw mode / alt screen / kitty
+        // 掃譜與開場並行：大型譜庫不會讓動畫卡住，跳過後也只需等剩餘掃描。
+        auto scanned = std::async(std::launch::async,
+                                  [&] { return scanMaps(mapsDir, cache, scores); });
+        if (settings.showIntro) runStartupIntro(term, settings.effectVolume);
+        std::vector<Entry> entries = scanned.get();
+        MapImporter importer{mapsDir};  // 背景解壓 .osz/.qp，選單執行期間增量餵進 entries
+        importer.start();
+
         int selected = 0;  // 還原上次退出時選中的歌（path 找不到＝已被刪 → 第一首）
         for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
             if (entries[i].path.string() == cache.selectedPath()) {

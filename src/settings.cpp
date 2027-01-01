@@ -58,6 +58,8 @@ Settings loadSettings(const std::filesystem::path& file) {
                 s.mapHitSounds = std::stoi(val) != 0;
             } else if (key == "scrollVelocity") {
                 s.scrollVelocity = std::stoi(val) != 0;
+            } else if (key == "showIntro") {
+                s.showIntro = std::stoi(val) != 0;
             } else if (key == "replayLimitMB") {
                 s.replayLimitMB = std::max(0, std::stoi(val));
             } else if (key == "theme") {
@@ -109,6 +111,7 @@ void saveSettings(const Settings& s, const std::filesystem::path& file) {
     out << "keepPitch=" << (s.keepPitch ? 1 : 0) << "\n";
     out << "mapHitSounds=" << (s.mapHitSounds ? 1 : 0) << "\n";
     out << "scrollVelocity=" << (s.scrollVelocity ? 1 : 0) << "\n";
+    out << "showIntro=" << (s.showIntro ? 1 : 0) << "\n";
     out << "replayLimitMB=" << s.replayLimitMB << "\n";
     out << "theme=" << s.theme << "\n";
     char colors[32];

@@ -132,6 +132,9 @@ void runSettings(Terminal& term, Settings& settings, std::optional<int> suggeste
         {"Race your best play",
          [&] { return std::string(s.showGhost ? "ON  (score difference)" : "OFF"); },
          [&](int) { s.showGhost = !s.showGhost; }},
+        {"Startup intro",
+         [&] { return std::string(s.showIntro ? "ON  (kitty + sound)" : "OFF"); },
+         [&](int) { s.showIntro = !s.showIntro; }},
         {"Replay storage",
          [&] { return s.replayLimitMB > 0 ? text("%d MB", s.replayLimitMB) : "no limit"; },
          [&](int d) {

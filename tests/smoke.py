@@ -4,6 +4,7 @@
 用法：python3 tests/smoke.py build/overkey-tui
 只用標準函式庫。每個測試都在獨立的暫存目錄執行，不會碰到使用者的設定與成績。
 """
+import base64
 import fcntl
 import hashlib
 import os
@@ -37,6 +38,10 @@ class Screen:
         self.buf = b""
         self.errors = []
         self.images = {}      # id -> 已傳完
+        self.intro_updates = 0
+        self.intro_sizes = []
+        self.intro_png_valid = False
+        self.intro_payload = None
         self.placements = {}  # (id, placement) -> dict(row, col, 其餘參數)
         self.pending = None
         self.x = self.y = 0
@@ -117,9 +122,10 @@ class Screen:
         self.x += width
 
     def graphics(self, body):
-        control, _, _ = body.partition(";")
+        control, _, payload = body.partition(";")
         p = dict(kv.split("=", 1) for kv in control.split(",") if kv)
-        if self.pending is not None and "a" not in p:  # 分塊傳輸的後續
+        first = "a" in p
+        if self.pending is not None and not first:  # 分塊傳輸的後續
             p = {**self.pending, "m": p.get("m", "0")}
         action = p.get("a", "t")
         if action == "d":
@@ -133,11 +139,41 @@ class Screen:
             return
         image = int(p.get("i", 0))
         if action in "tT":
+            if first:
+                self.intro_payload = bytearray() if image == 300 else None
+            if image == 300 and self.intro_payload is not None:
+                self.intro_payload.extend(payload.encode("ascii"))
             self.pending = p if p.get("m") == "1" else None
             if self.pending is None:
                 self.images[image] = True
+                if image == 300:
+                    self.intro_updates += 1
+                    png = base64.b64decode(self.intro_payload)
+                    if png[:8] == b"\x89PNG\r\n\x1a\n":
+                        self.intro_sizes.append(struct.unpack(">II", png[16:24]))
+                    if not self.intro_png_valid:
+                        # 不只檢查 IHDR：CRC 與完整 IDAT/zlib stream 也要正確，
+                        # 避免快速 PNG encoder 產生 Kitty 無法解碼的資料。
+                        try:
+                            offset, compressed = 8, bytearray()
+                            while offset < len(png):
+                                size = struct.unpack(">I", png[offset:offset + 4])[0]
+                                kind = png[offset + 4:offset + 8]
+                                data = png[offset + 8:offset + 8 + size]
+                                crc = struct.unpack(">I", png[offset + 8 + size:offset + 12 + size])[0]
+                                assert zlib.crc32(kind + data) & 0xffffffff == crc
+                                if kind == b"IDAT":
+                                    compressed.extend(data)
+                                offset += size + 12
+                            raw = zlib.decompress(compressed)
+                            assert len(raw) == (3840 * 4 + 1) * 2160
+                            assert all(raw[y * (3840 * 4 + 1)] == 0 for y in range(2160))
+                            self.intro_png_valid = True
+                        except (AssertionError, IndexError, struct.error, zlib.error) as error:
+                            self.error(f"invalid startup PNG: {error}")
+                    self.intro_payload = None
                 if action == "T":
-                    self.place(image, 0, p)
+                    self.place(image, int(p.get("p", 0)), p)
             return
         if image not in self.images:
             self.error(f"placing image {image} before it was sent")
@@ -303,7 +339,8 @@ def write_map(folder, title, keys, notes, version="Normal", audio=True, backgrou
         f.write("\n".join(lines) + "\n")
 
 
-SETTINGS = {"musicVolume": 0, "effectVolume": 0, "noteShape": 2, "scrollSpeed": 1}
+SETTINGS = {"musicVolume": 0, "effectVolume": 0, "noteShape": 2, "scrollSpeed": 1,
+            "showIntro": 0}
 
 
 def make_workdir(root, **settings):
@@ -578,7 +615,7 @@ def test_settings(game, work):
     game.quit()
     with open(os.path.join(work, "overkey.cfg")) as f:
         saved = f.read()
-    for line in ("audioOffsetMs=5", "keys4=68,70,74,80", "replayLimitMB=200",
+    for line in ("audioOffsetMs=5", "keys4=68,70,74,80", "replayLimitMB=200", "showIntro=0",
                  "customColors=12AB3F,EBEBEB,FFCB00", "theme=5"):
         if line not in saved:
             raise AssertionError(f"{line} not saved:\n{saved}")
@@ -670,7 +707,40 @@ def test_collections(game, work):
     game.quit()
 
 
-TESTS = [test_collections, test_practice, test_ten_keys, test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
+def test_intro(game, work):
+    """Kitty 全畫面動畫會連續更新、適應縮放；按鍵略過與自然結束都清理乾淨。"""
+    def intro_gone(s):
+        return all(image != 300 for image, _ in s.placements)
+
+    game.wait(lambda s: s.intro_updates >= 1, "the first Kitty startup frame")
+    game.wait(lambda s: s.intro_sizes and s.intro_sizes[-1] == (3840, 2160),
+              "native 3840x2160 startup pixels")
+    game.wait(lambda s: s.intro_png_valid, "a complete CRC-valid 4K PNG stream")
+    game.press(SPACE)
+    game.see("Alpha Song")
+    game.wait(intro_gone, "the skipped startup image to be removed")
+    game.quit()
+    game.close()
+
+    # 第二次啟動不按鍵，確認完整時間軸、4K 連續更新與縮放後自行交還選單。
+    game.__init__(game.binary, work)
+    game.wait(lambda s: s.intro_updates >= 3, "several Kitty startup frames")
+    game.resize(90, 30)
+    # 900x600 的終端等比放入 16:9，4K 圖佔 90x25 格，置中於第 3 列。
+    game.wait(lambda s: any(image == 300 and p.get("c") == 90 and p.get("r") == 25 and
+                            p.get("row") == 2
+                            for (image, _), p in s.placements.items()), "the resized startup frame")
+    game.see("Alpha Song")
+    game.wait(intro_gone, "the finished startup image to be removed")
+    if game.screen.intro_updates < 3:
+        raise AssertionError("startup played fewer than three frames")
+    game.quit()
+
+
+test_intro.settings = {"showIntro": 1, "effectVolume": 0.01}
+
+
+TESTS = [test_intro, test_collections, test_practice, test_ten_keys, test_settings, test_menu, test_menu_hints, test_preview, test_preview_mods, test_autoplay, test_play]
 
 
 def main():

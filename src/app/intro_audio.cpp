@@ -84,6 +84,12 @@ float saw(float& phase, float phaseDelta) {
     return 2.0f * phase - 1.0f - polyBlep(phase, phaseDelta);
 }
 
+float pulse(float phase, float phaseDelta) {
+    const float secondEdge = std::fmod(phase + 0.5f, 1.0f);
+    return (phase < 0.5f ? 1.0f : -1.0f) + polyBlep(phase, phaseDelta) -
+           polyBlep(secondEdge, phaseDelta);
+}
+
 class IntroSynth {
 public:
     IntroSynth(std::size_t frames, double seconds, double impact)
@@ -105,6 +111,8 @@ public:
 
         IntroAudioBuffer result;
         result.samples.resize(frames_ * IntroAudioBuffer::kChannels);
+        std::vector<float> renderedL(frames_), renderedR(frames_);
+        double sumL = 0.0, sumR = 0.0, sumFade = 0.0;
         // 去除短音符相位與類比式飽和造成的超低頻偏移；14 Hz 遠低於 E1。
         constexpr float dcR = 0.998005f;  // exp(-2*pi*14/44100)
         float dcInL = 0.0f, dcInR = 0.0f, dcOutL = 0.0f, dcOutR = 0.0f;
@@ -152,8 +160,25 @@ public:
                                     static_cast<float>(kSampleRate);
             const float fadeOut = smooth01(remaining / 0.35f);
             const float fade = fadeIn * fadeOut;
-            l = std::tanh(l * 1.16f) * 0.86f * fade;
-            r = std::tanh(r * 1.16f) * 0.86f * fade;
+            renderedL[i] = std::tanh(l * 1.28f) * fade;
+            renderedR[i] = std::tanh(r * 1.28f) * fade;
+            sumL += renderedL[i];
+            sumR += renderedR[i];
+            sumFade += fade;
+        }
+
+        // 有限長開場會截掉 filter tail；用「同一條 fade」扣掉整段平均，讓首尾仍為
+        // 數位靜音，也不像直接對所有 frame 減一個常數那樣在靜音處製造新 DC。
+        const float residualL = sumFade > 1.0e-8 ? static_cast<float>(sumL / sumFade) : 0.0f;
+        const float residualR = sumFade > 1.0e-8 ? static_cast<float>(sumR / sumFade) : 0.0f;
+        for (std::size_t i = 0; i < frames_; ++i) {
+            const double t = static_cast<double>(i) / kSampleRate;
+            const float fadeIn = smooth01(static_cast<float>(t / 0.008));
+            const float remaining = static_cast<float>(frames_ - 1 - i) /
+                                    static_cast<float>(kSampleRate);
+            const float fade = fadeIn * smooth01(remaining / 0.35f);
+            const float l = (renderedL[i] - residualL * fade) * 0.88f;
+            const float r = (renderedR[i] - residualR * fade) * 0.88f;
             result.samples[i * 2] = static_cast<std::int16_t>(std::lround(l * 32767.0f));
             result.samples[i * 2 + 1] = static_cast<std::int16_t>(std::lround(r * 32767.0f));
         }
@@ -174,7 +199,7 @@ private:
     }
 
     void supersaw(double start, double duration, int note, float amplitude, float pan) {
-        constexpr std::array<float, 5> cents{-8.0f, -3.5f, 0.0f, 3.5f, 8.0f};
+        constexpr std::array<float, 5> cents{-14.0f, -6.0f, 0.0f, 6.0f, 14.0f};
         constexpr std::array<float, 5> initial{0.07f, 0.23f, 0.41f, 0.67f, 0.83f};
         const float base = midiFrequency(note);
         std::array<float, 5> phases = initial;
@@ -185,35 +210,39 @@ private:
         for (std::size_t v = 0; v < cents.size(); ++v) {
             const float frequency = base * std::exp2(cents[v] / 1200.0f);
             increments[v] = frequency / static_cast<float>(kSampleRate);
-            const float lowpass = std::min(10500.0f, std::max(1300.0f, frequency * 6.0f));
+            const float lowpass = std::min(16000.0f, std::max(2200.0f, frequency * 8.0f));
             cutoff[v] = 1.0f - std::exp(-2.0f * static_cast<float>(kPi) * lowpass /
                                         static_cast<float>(kSampleRate));
-            const float spread = (static_cast<float>(v) - 2.0f) * 0.16f;
+            const float spread = (static_cast<float>(v) - 2.0f) * 0.22f;
             gains[v] = stereoGain(pan + spread);
         }
         samples(start, duration, [&](std::size_t i, float t) {
-            const float attack = 1.0f - std::exp(-t * 520.0f);
-            const float release = smooth01((static_cast<float>(duration) - t) / 0.025f);
-            const float env = attack * release * (0.48f + 0.52f * std::exp(-t * 12.0f));
+            const float attack = 1.0f - std::exp(-t * 700.0f);
+            const float release = smooth01((static_cast<float>(duration) - t) / 0.016f);
+            const float env = attack * release * (0.40f + 0.60f * std::exp(-t * 18.0f));
             for (std::size_t v = 0; v < phases.size(); ++v) {
-                const float raw = saw(phases[v], increments[v]);
+                const float raw = saw(phases[v], increments[v]) * 0.78f +
+                                  pulse(phases[v], increments[v]) * 0.42f;
                 filtered[v] += cutoff[v] * (raw - filtered[v]);
-                lead_.add(i, filtered[v] * env * amplitude * 0.20f, gains[v]);
+                const float driven = std::tanh(filtered[v] * 2.1f);
+                lead_.add(i, driven * env * amplitude * 0.20f, gains[v]);
             }
         });
     }
 
-    // 短促 FM 玻璃音：非整數 modulation index 讓高音保持電子感，而非普通正弦提示音。
+    // 短促 FM 金屬音：非整數 modulation index 與波形飽和製造尖銳攻擊感。
     void pluck(double start, double duration, int note, float amplitude, float pan,
                float decay = 18.0f) {
         const float frequency = midiFrequency(note);
         const StereoGain gain = stereoGain(pan);
         samples(start, duration, [&](std::size_t i, float t) {
             const float phase = static_cast<float>(kTwoPi) * frequency * t;
-            const float modulation = std::sin(phase * 1.497f) * 3.1f * std::exp(-t * 27.0f);
-            const float body = std::sin(phase + modulation) +
-                               0.24f * std::sin(phase * 2.003f) * std::exp(-t * 20.0f) +
-                               0.11f * std::sin(phase * 3.997f) * std::exp(-t * 31.0f);
+            const float modulation = std::sin(phase * 1.497f) * 4.8f * std::exp(-t * 24.0f);
+            const float body = std::tanh((std::sin(phase + modulation) +
+                                         0.24f * std::sin(phase * 2.003f) *
+                                             std::exp(-t * 20.0f) +
+                                         0.11f * std::sin(phase * 3.997f) *
+                                             std::exp(-t * 31.0f)) * 1.65f);
             const float env = (1.0f - std::exp(-t * 780.0f)) * std::exp(-t * decay) *
                               smooth01((static_cast<float>(duration) - t) / 0.022f);
             counter_.add(i, body * env * amplitude, gain);
@@ -221,7 +250,7 @@ private:
     }
 
     void padNote(double start, double duration, int note, float amplitude, float pan) {
-        constexpr std::array<float, 3> cents{-5.0f, 0.0f, 5.0f};
+        constexpr std::array<float, 3> cents{-9.0f, 0.0f, 9.0f};
         constexpr std::array<float, 3> initial{0.13f, 0.47f, 0.79f};
         const float base = midiFrequency(note);
         std::array<float, 3> phases = initial;
@@ -233,39 +262,51 @@ private:
                             static_cast<float>(kSampleRate);
             gains[v] = stereoGain(pan + (static_cast<float>(v) - 1.0f) * 0.38f);
         }
-        const float cutoff = 1.0f - std::exp(-2.0f * static_cast<float>(kPi) * 2800.0f /
+        const float cutoff = 1.0f - std::exp(-2.0f * static_cast<float>(kPi) * 4200.0f /
                                              static_cast<float>(kSampleRate));
         samples(start, duration, [&](std::size_t i, float t) {
-            const float env = smooth01(t / 0.028f) *
-                              smooth01((static_cast<float>(duration) - t) / 0.13f) *
-                              (0.72f + 0.28f * std::exp(-t * 2.8f));
+            const float env = smooth01(t / 0.008f) *
+                              smooth01((static_cast<float>(duration) - t) / 0.060f) *
+                              (0.45f + 0.55f * std::exp(-t * 7.0f));
             for (std::size_t v = 0; v < phases.size(); ++v) {
                 const float raw = saw(phases[v], increments[v]);
                 filtered[v] += cutoff * (raw - filtered[v]);
-                chords_.add(i, filtered[v] * env * amplitude / 3.0f, gains[v]);
+                const float driven = std::tanh(filtered[v] * 1.45f);
+                chords_.add(i, driven * env * amplitude / 3.0f, gains[v]);
             }
         });
     }
 
     void bassNote(double start, double duration, int note, float amplitude) {
         const float frequency = midiFrequency(note);
-        float sawPhase = 0.17f, subPhase = 0.0f, filtered = 0.0f;
-        const float sawDelta = frequency / static_cast<float>(kSampleRate);
+        std::array<float, 2> sawPhases{0.17f, 0.63f};
+        std::array<float, 2> filtered{};
+        std::array<StereoGain, 2> gains{stereoGain(-0.18f), stereoGain(0.18f)};
+        float subPhase = 0.0f;
         const float cutoff = 1.0f - std::exp(-2.0f * static_cast<float>(kPi) *
-                                             std::min(1000.0f, frequency * 8.0f) /
+                                             std::min(1800.0f, frequency * 11.0f) /
                                              static_cast<float>(kSampleRate));
         const StereoGain center = stereoGain(0.0f);
         samples(start, duration, [&](std::size_t i, float t) {
-            const float raw = saw(sawPhase, sawDelta);
-            filtered += cutoff * (raw - filtered);
-            subPhase += sawDelta;
+            const float pitchDrop = 1.0f + 0.025f * std::exp(-t * 48.0f);
+            const float baseDelta = frequency * pitchDrop / static_cast<float>(kSampleRate);
+            for (std::size_t v = 0; v < sawPhases.size(); ++v) {
+                const float detune = v == 0 ? 0.9885f : 1.0116f;  // 約 ±20 cents
+                const float raw = saw(sawPhases[v], baseDelta * detune);
+                filtered[v] += cutoff * (raw - filtered[v]);
+                const float reese = std::tanh(filtered[v] * 2.5f);
+                const float env = (1.0f - std::exp(-t * 520.0f)) *
+                                  smooth01((static_cast<float>(duration) - t) / 0.03f) *
+                                  (0.58f + 0.42f * std::exp(-t * 5.5f));
+                bass_.add(i, reese * env * amplitude * 0.52f, gains[v]);
+            }
+            subPhase += baseDelta;
             subPhase -= std::floor(subPhase);
             const float sub = std::sin(static_cast<float>(kTwoPi) * subPhase);
             const float env = (1.0f - std::exp(-t * 440.0f)) *
-                              smooth01((static_cast<float>(duration) - t) / 0.04f) *
+                              smooth01((static_cast<float>(duration) - t) / 0.03f) *
                               (0.58f + 0.42f * std::exp(-t * 5.5f));
-            const float value = std::tanh(sub * 1.15f + filtered * 0.52f) * env * amplitude;
-            bass_.add(i, value, center);
+            bass_.add(i, std::tanh(sub * 1.30f) * env * amplitude * 0.80f, center);
         });
     }
 
@@ -274,14 +315,14 @@ private:
         const StereoGain center = stereoGain(0.0f);
         if (sidechain) kickTimes_.push_back(start);
         samples(start, 0.34, [&](std::size_t i, float t) {
-            const float frequency = 47.0f + 142.0f * std::exp(-t * 24.0f);
+            const float frequency = 44.0f + 190.0f * std::exp(-t * 27.0f);
             phase += static_cast<float>(kTwoPi) * frequency / static_cast<float>(kSampleRate);
             const float noise = noise_.next();
             noiseMemory += 0.24f * (noise - noiseMemory);
-            const float body = std::sin(phase) * std::exp(-t * 11.5f);
-            const float click = (noise - noiseMemory) * std::exp(-t * 72.0f) * 0.24f;
-            const float env = 1.0f - std::exp(-t * 920.0f);
-            drums_.add(i, std::tanh((body + click) * 1.45f) * env * amplitude, center);
+            const float body = std::sin(phase) * std::exp(-t * 12.5f);
+            const float click = (noise - noiseMemory) * std::exp(-t * 72.0f) * 0.36f;
+            const float env = 1.0f - std::exp(-t * 1100.0f);
+            drums_.add(i, std::tanh((body + click) * 1.90f) * env * amplitude, center);
         });
     }
 
@@ -296,10 +337,10 @@ private:
                                std::sin(static_cast<float>(kTwoPi) * 329.0f * t) * 0.22f;
             const float env = (1.0f - std::exp(-t * 1100.0f)) *
                               smooth01((0.20f - t) / 0.035f);
-            const float value = (band * std::exp(-t * 18.0f) * 0.90f +
-                                 tone * std::exp(-t * 25.0f)) *
+            const float value = (band * std::exp(-t * 19.0f) * 1.20f +
+                                 tone * std::exp(-t * 27.0f)) *
                                 env * amplitude;
-            drums_.add(i, value, gain);
+            drums_.add(i, std::tanh(value * 1.45f), gain);
         });
     }
 
@@ -338,7 +379,7 @@ private:
 
     void writeCountIn() {
         constexpr std::array<double, 3> cues{0.18, 0.43, 0.68};
-        constexpr std::array<int, 3> notes{76, 79, 83};  // E5－G5－B5，對齊三個視覺環
+        constexpr std::array<int, 3> notes{76, 77, 82};  // E5－F5－Bb5：根音、♭2、三全音
         for (std::size_t i = 0; i < cues.size(); ++i) {
             const float pan = i == 1 ? 0.42f : -0.38f;
             pluck(cues[i], 0.28, notes[i], 0.19f, pan, 16.0f);
@@ -347,14 +388,16 @@ private:
             hat(cues[i], 0.07f, true, -pan);
         }
 
-        // E harmonic minor；D－D#－E 末端的半音導向讓衝擊點更有拉力。
-        constexpr std::array<int, 8> run{76, 78, 79, 83, 84, 86, 87, 88};
+        // E Phrygian dominant 與額外的 Bb／D#；最後 D#－E 拉回根音。
+        constexpr std::array<int, 8> run{76, 77, 80, 82, 83, 84, 87, 88};
         const double runStart = impact_ - run.size() * kStep * 0.5;
         for (std::size_t i = 0; i < run.size(); ++i) {
             const double start = runStart + i * kStep * 0.5;
-            const float pan = (i & 1) ? 0.52f : -0.52f;
-            pluck(start, 0.075, run[i], 0.105f, pan, 28.0f);
-            if ((i & 1) == 0) hat(start, 0.032f, false, -pan);
+            const float pan = (i & 1) ? 0.62f : -0.62f;
+            // 最後一音在 impact 前切斷，短留白讓 logo 撞擊不被前奏殘音吃掉。
+            const double duration = i + 1 == run.size() ? 0.026 : 0.058;
+            pluck(start, duration, run[i], 0.125f, pan, 34.0f);
+            if ((i & 1) == 0) hat(start, 0.042f, false, -pan);
         }
         bassNote(std::max(0.0, impact_ - 0.39), 0.17, 40, 0.16f);
         bassNote(std::max(0.0, impact_ - 0.075), 0.07, 39, 0.12f);  // D#2 導音
@@ -365,94 +408,119 @@ private:
             double offset, duration;
             std::array<int, 5> notes;
         };
-        // Em(add9) → Cmaj9 → D9 → Em(add9)。大七／九音讓短句維持明亮色彩。
+        // E5(♭2/♯4) → F5 → Bb5 → E5。保留空拍與半音內聲，不再使用九和弦延音。
         const std::array<ChordEvent, 4> events{{
-            {0.00, 0.53, {52, 55, 59, 62, 66}},
-            {0.50, 0.53, {48, 55, 59, 62, 64}},
-            {1.00, 0.50, {50, 57, 60, 64, 66}},
-            {1.47, 0.66, {52, 55, 59, 62, 66}},
+            {0.00, 0.36, {52, 59, 65, 68, 70}},
+            {0.50, 0.28, {53, 60, 64, 65, 70}},
+            {1.00, 0.32, {58, 65, 68, 70, 74}},
+            {1.47, 0.58, {52, 59, 65, 68, 76}},
         }};
         for (std::size_t c = 0; c < events.size(); ++c) {
             const auto& event = events[c];
             for (std::size_t n = 0; n < event.notes.size(); ++n) {
-                const float pan = (static_cast<float>(n) - 2.0f) * 0.23f;
-                padNote(impact_ + event.offset, event.duration, event.notes[n], 0.115f, pan);
+                const float pan = (static_cast<float>(n) - 2.0f) * 0.27f;
+                padNote(impact_ + event.offset, event.duration, event.notes[n], 0.135f, pan);
             }
         }
-        // Logo 逐字出現時的寬聲部和弦分解；每次間隔與視覺 55ms 錯開一點。
-        constexpr std::array<int, 5> impactChord{64, 67, 71, 74, 78};
+        // Logo 逐字出現時的不是琶音，而是 E－G#－Bb 的短促音簇。
+        constexpr std::array<int, 5> impactChord{64, 68, 70, 77, 82};
         for (std::size_t i = 0; i < impactChord.size(); ++i)
             pluck(impact_ + 0.018 + i * 0.055, 0.48, impactChord[i], 0.085f,
                   -0.64f + static_cast<float>(i) * 0.32f, 8.5f);
     }
 
     void writeLead() {
-        // 三段分解和弦共用固定口音，最後八音轉向 D9，再回到 E 收尾。
+        // -1 為真空休止。短句用 ♭2、三全音與高低八度撞擊，不做柔順的級進琶音。
         constexpr std::array<int, 24> melody{
-            76, 79, 83, 78, 88, 86, 83, 79,
-            84, 83, 79, 76, 86, 83, 79, 88,
-            86, 81, 78, 76, 86, 90, 93, 88,
+            76, -1, 77, 82, 88, -1, 87, 82,
+            77, 80, 82, -1, 89, 87, 84, -1,
+            70, 82, -1, 77, 80, -1, 89, 88,
         };
-        constexpr std::array<float, 8> accents{1.0f, 0.48f, 0.65f, 0.52f,
-                                               0.84f, 0.46f, 0.72f, 0.56f};
+        constexpr std::array<float, 8> accents{1.0f, 0.48f, 0.70f, 0.60f,
+                                               0.88f, 0.46f, 0.76f, 0.62f};
         for (std::size_t i = 0; i < melody.size(); ++i) {
+            if (melody[i] < 0) continue;
             const double start = impact_ + static_cast<double>(i) * kStep;
             const float accent = accents[i % accents.size()];
-            const float pan = ((i / 2) & 1) ? 0.31f : -0.31f;
-            supersaw(start, i % 8 == 0 ? 0.12 : 0.072, melody[i], 0.22f * accent, pan);
+            const float pan = ((i / 2) & 1) ? 0.43f : -0.43f;
+            supersaw(start, i % 8 == 0 ? 0.092 : 0.046, melody[i], 0.29f * accent, pan);
             if (i % 8 == 6)
-                supersaw(start, 0.085, melody[i] + 12, 0.060f, -pan);
+                supersaw(start, 0.046, melody[i] + 12, 0.085f, -pan);
+            // 指定拍點補一發 32 分音符同音回擊，形成機槍式 stutter。
+            if (i == 3 || i == 10 || i == 17 || i == 22)
+                supersaw(start + kStep * 0.5, 0.034, melody[i], 0.12f, -pan);
         }
 
-        // 另一軌以 3+3+2 的空隙穿插低八度 FM pluck，避免所有聲部齊奏同一節奏。
-        constexpr std::array<int, 9> responseSteps{2, 5, 7, 10, 13, 15, 18, 21, 23};
+        // 對位只落在主旋有發聲的格位；低八度回應比齊奏更容易凸顯不協和輪廓。
+        constexpr std::array<int, 8> responseSteps{2, 6, 9, 12, 14, 17, 20, 22};
         for (int step : responseSteps) {
             const double start = impact_ + step * kStep + kStep * 0.22f;
-            pluck(start, 0.13, melody[static_cast<std::size_t>(step)] - 12,
-                  0.105f, (step & 1) ? -0.58f : 0.58f, 22.0f);
+            pluck(start, 0.090, melody[static_cast<std::size_t>(step)] - 12,
+                  0.115f, (step & 1) ? -0.64f : 0.64f, 28.0f);
         }
-        pluck(impact_ + 1.455, 0.42, 100, 0.115f, 0.0f, 9.5f);  // E7 收尾亮点
+        pluck(impact_ + 1.455, 0.20, 100, 0.095f, 0.0f, 14.0f);  // E7 金屬收尾
     }
 
     void writeBass() {
-        constexpr std::array<int, 3> roots{40, 36, 38};  // E2、C2、D2
-        constexpr std::array<int, 3> steps{0, 3, 6};
-        constexpr std::array<int, 3> intervals{0, 7, 12};
+        constexpr std::array<int, 3> roots{40, 41, 34};  // E2、F2、Bb1：♭2 與三全音根音
+        constexpr std::array<int, 4> steps{0, 3, 6, 7};
+        constexpr std::array<int, 3> intervals{0, 1, 6};
         for (std::size_t segment = 0; segment < roots.size(); ++segment) {
             for (std::size_t hit = 0; hit < steps.size(); ++hit) {
                 const double start = impact_ + segment * 8.0 * kStep + steps[hit] * kStep;
-                bassNote(start, hit == 0 ? 0.25 : 0.15,
+                bassNote(start, hit == 0 ? 0.22 : 0.095,
                          roots[segment] + intervals[(hit + segment) % intervals.size()],
-                         hit == 0 ? 0.32f : 0.23f);
+                         hit == 0 ? 0.36f : 0.27f);
             }
         }
-        bassNote(impact_ + 1.47, 0.60, 40, 0.33f);
-        bassNote(impact_ + 1.47, 0.48, 28, 0.15f);  // E1 只管衝擊重量，旋律仍在 E2
+        bassNote(impact_ + 1.47, 0.60, 40, 0.36f);
+        bassNote(impact_ + 1.47, 0.48, 28, 0.17f);  // E1 只管衝擊重量，旋律仍在 E2
     }
 
     void writeDrums() {
-        constexpr std::array<int, 10> kickPattern{0, 3, 6, 8, 10, 13, 14, 16, 19, 22};
+        constexpr std::array<int, 12> kickPattern{0, 3, 6, 7, 8, 10, 13, 14, 16, 18, 19, 22};
         for (std::size_t i = 0; i < kickPattern.size(); ++i) {
-            const double start = impact_ + kickPattern[i] * kStep;
-            kick(start, i % 3 == 0 ? 0.68f : 0.54f);
+            const int step = kickPattern[i];
+            const double start = impact_ + step * kStep;
+            kick(start, step % 8 == 0 ? 0.76f : (step % 3 == 0 ? 0.66f : 0.59f));
         }
         for (int segment = 0; segment < 3; ++segment) {
             const double base = impact_ + segment * 8.0 * kStep;
-            snare(base + 4.0 * kStep, 0.37f, segment == 1 ? 0.12f : -0.08f);
-            if (segment > 0) snare(base + 7.0 * kStep, 0.105f, -0.30f);
+            snare(base + 4.0 * kStep, 0.43f, segment == 1 ? 0.12f : -0.08f);
+            if (segment > 0) snare(base + 7.0 * kStep, 0.13f, -0.30f);
         }
         for (int step = 0; step < 24; ++step) {
             const double start = impact_ + step * kStep;
-            const float accent = (step % 4 == 0) ? 0.115f : 0.073f;
+            const float accent = (step % 4 == 0) ? 0.13f : 0.082f;
             hat(start, accent, step % 8 == 7, step % 2 ? 0.54f : -0.48f);
             if (step >= 8 && step % 2 == 1)
-                hat(start + kStep * 0.5f, 0.038f, false, 0.16f);
+                hat(start + kStep * 0.5f, 0.045f, false, 0.16f);
         }
-        kick(impact_ + 1.47, 0.52f);
-        snare(impact_ + 1.44, 0.16f, 0.18f);
+        kick(impact_ + 1.47, 0.62f);
+        snare(impact_ + 1.44, 0.20f, 0.18f);
+    }
+
+    // 獨立逆殘響前導：參考 osu!lazer Welcome 把 reverse-reverb 與提示聲分層的
+    // 動態設計，但這裡改成 E／Bb 三全音金屬合成，並讓它在撞擊前 6ms 收掉。
+    void reverseSwell(double end, int note, float amplitude, float pan) {
+        constexpr double duration = 0.50;
+        const float frequency = midiFrequency(note);
+        const StereoGain gain = stereoGain(pan);
+        samples(end - duration, duration, [&](std::size_t i, float t) {
+            const float p = t / static_cast<float>(duration);
+            const float phase = static_cast<float>(kTwoPi) * frequency * t;
+            const float modulation = std::sin(phase * 1.497f) * p * 3.2f;
+            const float body = std::sin(phase + modulation) +
+                               0.30f * std::sin(phase * 2.003f);
+            const float env = p * p * (0.35f + 0.65f * p) *
+                              smooth01((static_cast<float>(duration) - t) / 0.006f);
+            counter_.add(i, std::tanh(body * 1.5f) * env * amplitude, gain);
+        });
     }
 
     void writeTransitions() {
+        reverseSwell(impact_, 64, 0.14f, -0.52f);   // E4
+        reverseSwell(impact_, 70, 0.11f, 0.52f);    // Bb4
         // Logo impact：快速向下掃頻與高通噪聲 snap，而非直接使用取樣音檔。
         float phase = 0.0f, lowNoise = 0.0f;
         samples(impact_, 0.66, [&](std::size_t i, float t) {
@@ -461,16 +529,16 @@ private:
             const float noise = noise_.next();
             lowNoise += 0.18f * (noise - lowNoise);
             const float attack = 1.0f - std::exp(-t * 820.0f);
-            const float drop = std::sin(phase) * std::exp(-t * 8.8f) * 0.31f;
-            const float snap = (noise - lowNoise) * std::exp(-t * 21.0f) * 0.31f;
+            const float drop = std::sin(phase) * std::exp(-t * 8.8f) * 0.40f;
+            const float snap = (noise - lowNoise) * std::exp(-t * 21.0f) * 0.43f;
             fx_.add(i, (drop + snap) * attack, 0.0f);
         });
 
-        // 收尾前最後四個玻璃音，保留 E 平調式的 F#－G－B 色彩。
-        constexpr std::array<int, 4> sparkle{78, 79, 83, 88};
+        // 收尾前以 F－Bb－D#－E 連續半音／三全音收束，不再加明亮的裝飾琶音。
+        constexpr std::array<int, 4> sparkle{77, 82, 87, 88};
         for (std::size_t i = 0; i < sparkle.size(); ++i)
-            pluck(impact_ + 1.18 + i * 0.07, 0.23, sparkle[i], 0.055f,
-                  -0.72f + static_cast<float>(i) * 0.48f, 16.0f);
+            pluck(impact_ + 1.18 + i * 0.07, 0.16, sparkle[i], 0.070f,
+                  -0.72f + static_cast<float>(i) * 0.48f, 23.0f);
     }
 
     static void pingPong(StereoTrack& track, int delay, float amount) {

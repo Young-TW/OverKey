@@ -14,8 +14,8 @@ struct IntroAudioBuffer {
     unsigned channels = kChannels;
 };
 
-// 原創 240 BPM 開場短句：和聲小調／平調式旋律、supersaw、FM pluck、
-// 切分 bass、電子鼓與空間效果。impactSeconds 需與視覺 logo 衝擊點一致。
+// 原創 240 BPM 開場短句：Phrygian dominant、♭2／三全音旋律、失真 saw/pulse、
+// FM pluck、切分 Reese bass 與電子鼓。impactSeconds 需與視覺 logo 衝擊點一致。
 // 回傳值不含外部取樣；固定亂數序列讓每次啟動都得到相同音效。
 IntroAudioBuffer synthesizeIntroAudio(double seconds, double impactSeconds);
 

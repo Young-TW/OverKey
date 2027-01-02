@@ -11,6 +11,12 @@
 
 void drawResultScreen(PixelCanvas& canvas, int cols, int rows, const ResultScreenData& d) {
     const int cx = cols / 2;
+    // 無背景圖（包含歷史成績）時仍明確使用純黑。遊玩後有背景圖時，placeBackground
+    // 會另放一張完整的不透明黑面板；不能只靠這裡的字元背景遮住負 z-index 圖片。
+    const ResultPanelArea panel = resultPanelArea(cols, rows);
+    canvas.fillRectBg(panel.x, panel.y, panel.x + panel.w - 1, panel.y + panel.h - 1,
+                      {0, 0, 0});
+
     canvas.putText(cx - 3, 1, "RESULT", kWhite);
     canvas.putText(cx + 5, 1, d.mods, kGold);
     {  // 譜面標題（對齊 GUI；CJK 已有寬字元排版）

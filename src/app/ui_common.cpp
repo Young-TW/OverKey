@@ -115,6 +115,16 @@ int judgeRowFor(int rows, const Settings& settings) {
     return std::max(rows / 2, rows - settings.judgeLineRow);
 }
 
+ResultPanelArea resultPanelArea(int cols, int rows) {
+    const int cx = cols / 2;
+    const int statsTop = rows >= 20 ? 10 : 6;
+    const int left = std::max(0, cx - 24);
+    const int right = std::min(cols - 1, cx + 18);
+    const int top = std::max(0, statsTop - 1);
+    const int bottom = std::min(rows - 1, statsTop + 7);
+    return {left, top, right - left + 1, bottom - top + 1};
+}
+
 Rgb judgeRgb(Judgment j) {
     switch (j) {
         case Judgment::Perfect: return {102, 191, 255};

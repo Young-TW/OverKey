@@ -118,11 +118,16 @@ std::string transmitBackground(const fs::path& path, int& outW, int& outH) {
         s += b64.substr(i, CH);
         s += "\x1b\\";
     }
+    // 1×1 RGBA 純黑（alpha=255），結算時等比放大成整塊面板。獨立圖層才能連文字格
+    // 也完整遮住背景；cell background 對 z=-2 的背景圖並不是有效遮罩。
+    constexpr unsigned char kOpaqueBlack[] = {0, 0, 0, 255};
+    s += "\x1b_Ga=t,f=32,s=1,v=1,t=d,i=" + std::to_string(kResultPanelImageId) +
+         ",q=2;" + tui::base64Encode(kOpaqueBlack, sizeof(kOpaqueBlack)) + "\x1b\\";
     return s;
 }
 
 void placeBackground(PlacementDiff& out, int cols, int rows, int originCol, int playCells,
-                     int imgW, int imgH) {
+                     int imgW, int imgH, bool coverPlayfield) {
     if (imgW <= 0 || imgH <= 0) return;
     // 格寬:高約 1:2 → 等比 fit 出全螢幕顯示框（同 buildKittyCover 的估算）
     const double aspect = static_cast<double>(imgW) / imgH;
@@ -148,6 +153,16 @@ void placeBackground(PlacementDiff& out, int cols, int rows, int originCol, int 
                       boxRow + 1, b + 1, kBgImageId, pid, x, w, e - b, boxH);
         out.add(kBgImageId, pid, buf);
     };
+    if (coverPlayfield) {
+        placeCrop(0, cols, 1);
+        const ResultPanelArea area = resultPanelArea(cols, rows);
+        char panel[128];
+        std::snprintf(panel, sizeof(panel),
+                      "\x1b[%d;%dH\x1b_Ga=p,i=%d,p=1,c=%d,r=%d,z=-1,C=1,q=2\x1b\\",
+                      area.y + 1, area.x + 1, kResultPanelImageId, area.w, area.h);
+        out.add(kResultPanelImageId, 1, panel);
+        return;
+    }
     placeCrop(0, originCol, 1);
     placeCrop(originCol + playCells, cols, 2);
 }

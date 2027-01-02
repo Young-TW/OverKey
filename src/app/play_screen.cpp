@@ -234,7 +234,7 @@ PlayScreen::PlayScreen(Terminal& term, const Entry& entry, Settings& settings, S
     clockRate_ = rate_;
     clock_.setRate(clockRate_);
 
-    // 譜面背景圖（kitty graphics）：開場傳輸一次，每幀放置到軌道兩側
+    // 譜面背景圖（kitty graphics）：開場傳輸一次，遊玩時放在軌道兩側，結算時顯示完整圖片
     const BeatmapInfo info = loadBeatmapInfo(entry.path);
     if (!info.backgroundFilename.empty()) {
         const std::string seq = transmitBackground(
@@ -615,7 +615,7 @@ void PlayScreen::run() {
 void PlayScreen::render(const PlayLayout& layout) {
     canvas_.clear();
     placeBackground(placements_, term_.cols(), term_.rows(), layout.originCol, layout.playCells,
-                    bgW_, bgH_);
+                    bgW_, bgH_, !playing_);
     if (playing_) {
         sprites_.setBelowText(menuOpen_);  // 暫停選單須在音符之上
         drawField(layout);

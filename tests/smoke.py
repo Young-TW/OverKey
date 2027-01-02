@@ -28,6 +28,7 @@ CELL_W, CELL_H = 10, 20
 UP, DOWN, RIGHT, LEFT = "A", "B", "C", "D"
 ENTER, ESC, TAB, SPACE = 13, 27, 9, 32
 BACKGROUND_ID = 200
+RESULT_PANEL_ID = 201
 
 
 class Screen:
@@ -461,6 +462,28 @@ def check_playfield(s, keys):
             raise AssertionError(f"note outside the playfield {left}..{right}: {p}")
 
 
+def check_result_backdrop(s, keys):
+    """結算背景延伸到軌道下，獨立黑面板則完整覆蓋成績區並位於文字下。"""
+    left, right = playfield(s, keys)
+    background = s.placements.get((BACKGROUND_ID, 1))
+    if not background or background["col"] > left or background["col"] + background["c"] < right:
+        raise AssertionError(f"result background does not cover the playfield {left}..{right}: {background}")
+    center = s.cols // 2
+    stats_top = 10 if s.rows >= 20 else 6
+    panel_left = max(0, center - 24)
+    panel_top = max(0, stats_top - 1)
+    panel_width = min(s.cols - 1, center + 18) - panel_left + 1
+    panel_height = min(s.rows - 1, stats_top + 7) - panel_top + 1
+    panel = s.placements.get((RESULT_PANEL_ID, 1))
+    if not panel or (panel["row"], panel["col"], panel["c"], panel["r"], panel["z"]) != (
+            panel_top, panel_left, panel_width, panel_height, -1):
+        raise AssertionError(f"result score panel is not one opaque rectangle below text: {panel}")
+    if panel["r"] == s.rows:
+        raise AssertionError("result score panel still hides the full-height playfield background")
+    if not background["z"] < panel["z"] < 0:
+        raise AssertionError(f"incorrect result layer order: {background}, {panel}")
+
+
 def lit_keys(s, keys):
     """判定線下方亮著的鍵位（軌道編號）。"""
     left, right = playfield(s, keys)
@@ -485,6 +508,10 @@ def test_autoplay(game, work):
     game.see("RESULT")
     game.see("100.00%")
     game.see("MISS     0")
+    game.wait(lambda s: (RESULT_PANEL_ID, 1) in s.placements,
+              "the opaque result score panel")
+    with game.screen.lock:
+        check_result_backdrop(game.screen, 4)
     game.press(ENTER)
     game.see("OVERKEY")
     game.wait(in_panel, "the cover after playing")

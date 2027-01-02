@@ -30,6 +30,12 @@ inline constexpr Rgb kRule{52, 44, 64};       // 群組標頭延伸細線
 inline constexpr Rgb kScrollTrack{48, 48, 58};
 inline constexpr Rgb kScrollThumb{150, 150, 170};
 
+// 只包覆結算兩欄數值的黑面板，避免遮住整張背景與中央軌道。
+struct ResultPanelArea {
+    int x, y, w, h;
+};
+ResultPanelArea resultPanelArea(int cols, int rows);
+
 inline constexpr double kBaseApproachMs = 550.0;
 inline constexpr auto kFramePeriod = std::chrono::microseconds(1000000 / 500);  // 目標 500fps（螢幕上限）
 inline constexpr auto kMenuPeriod = std::chrono::milliseconds(8);  // 選單／預覽 125fps

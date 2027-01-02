@@ -54,16 +54,19 @@ private:
 std::string buildKittyCover(const fs::path& path, int col, int row, int boxCols, int boxRowsMax,
                             int& outCols, int& outRows, int& outLeft);
 
-// 譜面背景圖的 kitty image id（避開軌道圓形佔用的 1-10）
+// 譜面背景與結算黑面板的 kitty image id（避開軌道圓形佔用的 1-10）
 inline constexpr int kBgImageId = 200;
+inline constexpr int kResultPanelImageId = 201;
 
 // 傳輸譜面背景圖：解碼 → 縮小 → 調暗 → PNG → base64 → 只傳輸不顯示（a=t），
-// 供遊玩中每幀放置到軌道兩側空白。outW/outH 回傳縮放後像素尺寸。失敗回傳空字串。
+// 同時傳輸結算用的 1×1 不透明純黑圖。outW/outH 回傳背景縮放後像素尺寸。
+// 背景供遊玩中每幀放置到軌道兩側空白；失敗回傳空字串。
 std::string transmitBackground(const fs::path& path, int& outW, int& outH);
 
-// 背景圖放置：單張圖等比鋪滿全螢幕，再用 source crop 只顯示軌道左右兩側，視覺上是
-// 一張被軌道遮住的連續圖片（z<0 壓在文字之下）。
+// 背景圖放置：單張圖等比鋪滿全螢幕；遊玩時用 source crop 只顯示軌道左右兩側，
+// 視覺上是一張被軌道遮住的連續圖片（z<0 壓在文字之下）。coverPlayfield 用於結算，
+// 改為顯示完整圖片，再以較高層級的不透明純黑矩形完整遮住成績面板區域。
 void placeBackground(PlacementDiff& out, int cols, int rows, int originCol, int playCells,
-                     int imgW, int imgH);
+                     int imgW, int imgH, bool coverPlayfield = false);
 
 #endif
